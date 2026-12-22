@@ -1,0 +1,187 @@
+/// The no-guess solver. A hidden cell is provably safe when no layout that fits what the player
+/// sees has a drop in it. So for each hidden cell, look for such a layout with a drop there: the
+/// first cell without one is safe, and if every cell has one the player is stuck.
+///
+/// A layout found for one cell also clears every other cell it wets, which saves most searches.
+/// Deciding this is NP-complete in general, so the search order does the work: the cells linked to
+/// the question through numbers come first, nearest first, and a contradiction shows up early.
+namespace bloodbender
+
+@derive(Copy, Eq)
+priv enum Guess { Unset, Dry, Wet }
+
+/// One solve. `need` and `free` are indexed by cell and only mean something under a number: how
+/// many drops it still wants, and how many of its hidden neighbours are undecided.
+priv struct Search {
+    know: Knowledge
+    clue: Vec<bool>
+    need: Vec<i64>
+    free: Vec<i64>
+    guess: Vec<Guess>
+    /// Hidden cells next to a number.
+    edge: Vec<u64>
+    on_edge: Vec<bool>
+    /// Hidden cells next to no number: alike, so only how many there are matters.
+    far: i64
+    drops: i64
+    wet: i64
+    open: i64
+}
+
+priv fn Search.new(move know: Knowledge) -> Search {
+    let s = know.setup
+    let n = s.cells()
+    let q = Search {
+        clue: [false for _ in 0..n]
+        need: [0 for _ in 0..n]
+        free: [0 for _ in 0..n]
+        guess: [.Unset for _ in 0..n]
+        edge: []
+        on_edge: [false for _ in 0..n]
+        far: 0
+        drops: s.drops.to_i64()
+        wet: 0
+        open: 0
+        know: move know
+    }
+    for i in 0..n {
+        match q.know.seen[i] {
+            .Hidden => {}
+            .Burst => q.drops -= 1
+            .Shown(k) => {
+                q.clue[i] = true
+                q.need[i] = k.to_i64()
+                let near = s.around(i)
+                for j in 0..near.n {
+                    let c = near.at[j]
+                    match q.know.seen[c] {
+                        .Hidden => { q.free[i] += 1; q.on_edge[c] = true }
+                        .Burst => q.need[i] -= 1
+                        .Shown(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        if q.know.seen[i] != Seen.Hidden { continue }
+        if q.on_edge[i] { q.edge.push(i); q.open += 1 } else { q.far += 1 }
+    }
+    q
+}
+
+/// The drop count can still come out right, with at most `most` drops on the edge.
+priv fn Search.count_ok(q: Search, most: i64) -> bool {
+    q.wet <= most && q.wet + q.open + q.far >= q.drops
+}
+
+/// Decides `cell` and says whether every number around it can still come out right.
+priv fn Search.put(mut q: Search, cell: u64, wet: bool) -> bool {
+    q.guess[cell] = if wet { .Wet } else { .Dry }
+    q.open -= 1
+    let d: i64 = if wet { 1 } else { 0 }
+    q.wet += d
+    let ok = true
+    let near = q.know.setup.around(cell)
+    for k in 0..near.n {
+        let c = near.at[k]
+        if !q.clue[c] { continue }
+        q.free[c] -= 1
+        q.need[c] -= d
+        if q.need[c] < 0 || q.need[c] > q.free[c] { ok = false }
+    }
+    ok
+}
+
+priv fn Search.undo(mut q: Search, cell: u64) {
+    let d: i64 = if q.guess[cell] == Guess.Wet { 1 } else { 0 }
+    q.guess[cell] = .Unset
+    q.open += 1
+    q.wet -= d
+    let near = q.know.setup.around(cell)
+    for k in 0..near.n {
+        let c = near.at[k]
+        if !q.clue[c] { continue }
+        q.free[c] += 1
+        q.need[c] += d
+    }
+}
+
+/// Every edge cell, those linked to `from` through numbers first, nearest first, then one linked
+/// group after another, so backtracking never mixes groups.
+priv fn Search.order(q: Search, from: Option<u64>) -> Vec<u64> {
+    let s = q.know.setup
+    let seen = [false for _ in 0..s.cells()]
+    let out: Vec<u64> = Vec.with_capacity(q.edge.len())
+    let at: u64 = 0
+    let next: u64 = 0
+    if from is .Some(c) { seen[c] = true; out.push(c) }
+    while true {
+        while at < out.len() {
+            let numbers = s.around(out[at])
+            at += 1
+            for j in 0..numbers.n {
+                if !q.clue[numbers.at[j]] { continue }
+                let cells = s.around(numbers.at[j])
+                for k in 0..cells.n {
+                    let c = cells.at[k]
+                    if q.on_edge[c] && !seen[c] { seen[c] = true; out.push(c) }
+                }
+            }
+        }
+        while next < q.edge.len() && seen[q.edge[next]] { next += 1 }
+        if next == q.edge.len() { break }
+        seen[q.edge[next]] = true
+        out.push(q.edge[next])
+    }
+    out
+}
+
+/// Fills `order` from position `from` on with a layout that fits, using at most `most` drops, and
+/// leaves it in `q.guess`. False means there is none, and `q` is as it was. Cells no layout has wet
+/// yet are tried wet first, so that one layout answers for many cells.
+priv fn Search.fill(mut q: Search, order: Vec<u64>, from: u64, most: i64, covered: Vec<bool>) -> bool {
+    if !q.count_ok(most) { return false }
+    let tried: Vec<u8> = [0 for _ in 0..order.len()]
+    let d = from
+    while d < order.len() {
+        let c = order[d]
+        if tried[d] > 0 { q.undo(c) }
+        if tried[d] == 2 {
+            tried[d] = 0
+            if d == from { return false }
+            d -= 1
+            continue
+        }
+        let wet = (tried[d] == 0) == !covered[c]
+        tried[d] += 1
+        if q.put(c, wet) && q.count_ok(most) { d += 1 }
+    }
+    true
+}
+
+/// A provably safe hidden cell, or `.None` when every hidden cell might hold a drop.
+pub fn find_safe(move know: Knowledge) -> Option<u64> {
+    let q = Search.new(move know)
+    let n = q.know.setup.cells()
+    let covered = [false for _ in 0..n]
+    // The far cells are alike: some layout wets one exactly when some layout leaves a drop for them.
+    if q.far > 0 {
+        let order = q.order(.None)
+        if !q.fill(order, 0, q.drops - 1, covered) {
+            for i in 0..n { if q.know.seen[i] == Seen.Hidden && !q.on_edge[i] { return .Some(i) } }
+        }
+        for c in order { if q.guess[c] == Guess.Wet { covered[c] = true } }
+        for c in order { if q.guess[c] != Guess.Unset { q.undo(c) } }
+    }
+    for i in 0..q.edge.len() {
+        let c = q.edge[i]
+        if covered[c] { continue }
+        let order = q.order(.Some(c))
+        let ok = q.put(c, true)
+        if !(ok && q.fill(order, 1, q.drops, covered)) { return .Some(c) }
+        for e in order { if q.guess[e] == Guess.Wet { covered[e] = true } }
+        for e in order { q.undo(e) }
+    }
+    .None
+}

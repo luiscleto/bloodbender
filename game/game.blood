@@ -1,0 +1,276 @@
+/// The rules. No clock, no randomness service, no screen: `step` is the whole game, and
+/// `src/laws_tests.blood` says what it must do.
+namespace bloodbender
+
+/// A board size and its number of drops.
+@derive(Copy, Eq, Hash, Show)
+pub struct Setup { pub w: u64, pub h: u64, pub drops: u64 }
+
+/// Board sizes, as in Windows XP's Game menu.
+@derive(Copy, Eq, Hash, Show)
+pub enum Level {
+    Beginner
+    Intermediate
+    Expert
+    Custom { w: u64, h: u64, drops: u64 }
+}
+
+/// What the player can do. A cell is its index, row by row. The number in `Assist` is random and
+/// picks which safe cell opens when the player is stuck.
+@derive(Copy, Eq, Hash, Show)
+pub enum Action {
+    Reveal(u64)
+    Chord(u64)
+    Flag(u64)
+    Assist(u64)
+}
+
+/// Why a game was lost: a drop burst, or the assist was pressed while the named cell was
+/// provably safe.
+@derive(Copy, Eq, Hash, Show)
+pub enum Loss { Burst(u64), TooEarly(u64) }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Status { Playing, Won, Lost(Loss) }
+
+/// What the player sees in one cell. Flags are missing on purpose: they are the player's
+/// beliefs, not knowledge.
+@derive(Copy, Eq, Hash, Show)
+pub enum Seen { Hidden, Shown(u64), Burst }
+
+/// Everything the player knows. The solver gets this and never a `Game`, so it cannot peek.
+@derive(Eq, Hash)
+pub struct Knowledge { pub setup: Setup, pub seen: Vec<Seen> }
+
+/// What one cell looks like on screen.
+@derive(Copy, Eq, Hash, Show)
+pub enum Tile {
+    Covered
+    Bandaged
+    Number(u64)
+    Burst
+    Drop
+    BadBandage
+    Hint
+}
+
+/// The real drops, the cells opened so far, the bandages and the status.
+@derive(Eq, Hash)
+pub struct Game {
+    pub setup: Setup
+    pub status: Status
+    priv drop: Vec<bool>
+    priv shown: Vec<bool>
+    priv flag: Vec<bool>
+}
+
+// The board
+// ---------
+
+pub fn Setup.cells(s: Setup) -> u64 { s.w * s.h }
+
+/// The cells touching `cell`, by a side or a corner, row by row.
+pub struct Around { at: [u64; 8] = [0; 8], n: u64 = 0 }
+
+pub fn Setup.around(s: Setup, cell: u64) -> Around {
+    let out = Around {}
+    if cell >= s.cells() { return out }
+    let x = cell % s.w
+    let y = cell / s.w
+    let x0 = if x == 0 { 0 } else { x - 1 }
+    let y0 = if y == 0 { 0 } else { y - 1 }
+    for cy in y0..std.num.min(y + 2, s.h) {
+        for cx in x0..std.num.min(x + 2, s.w) {
+            if cx == x && cy == y { continue }
+            out.at[out.n] = cy * s.w + cx
+            out.n += 1
+        }
+    }
+    out
+}
+
+/// The size and drop count of a level. Custom boards are limited exactly as Windows XP limits them:
+/// 9 to 30 wide, 9 to 25 high, 10 to 999 drops, and at least 10 cells left dry.
+pub fn Level.setup(l: Level) -> Setup {
+    match l {
+        .Beginner => Setup { w: 9, h: 9, drops: 10 }
+        .Intermediate => Setup { w: 16, h: 16, drops: 40 }
+        .Expert => Setup { w: 30, h: 16, drops: 99 }
+        .Custom { w, h, drops } => {
+            let cw = std.num.clamp(w, 9, 30)
+            let ch = std.num.clamp(h, 9, 25)
+            Setup { w: cw, h: ch, drops: std.num.min(std.num.clamp(drops, 10, 999), cw * ch - 10) }
+        }
+    }
+}
+
+/// Places the drops after the first click at `first`, by selection sampling (Knuth's Algorithm S):
+/// whatever the random numbers, exactly `s.drops` come out. The first cell stays dry, and so do its
+/// neighbours when there is room, so the first click opens an area.
+pub fn place(s: Setup, first: u64, seed: u64) -> Vec<bool> {
+    let cells = s.cells()
+    let dry = [false for _ in 0..cells]
+    if first < cells { dry[first] = true }
+    if s.drops + 9 <= cells {
+        let near = s.around(first)
+        for k in 0..near.n { dry[near.at[k]] = true }
+    }
+    let left: u64 = 0
+    for d in dry { if !d { left += 1 } }
+    let need = s.drops
+    let rng = std.rand.seeded(seed)
+    let out: Vec<bool> = Vec.with_capacity(cells)
+    for i in 0..cells {
+        if dry[i] { out.push(false); continue }
+        let hit = need > 0 && (need >= left || rng.below(left) < need)
+        if hit { need -= 1 }
+        left -= 1
+        out.push(hit)
+    }
+    out
+}
+
+// Looking at a game
+// -----------------
+
+/// A game on a known layout, nothing opened yet.
+pub fn Game.on(s: Setup, move drop: Vec<bool>) -> Game {
+    let n = s.cells()
+    let g = Game {
+        setup: s
+        status: .Playing
+        drop: move drop
+        shown: [false for _ in 0..n]
+        flag: [false for _ in 0..n]
+    }
+    g.settle()
+    g
+}
+
+/// A game started by its first click.
+pub fn Game.start(s: Setup, first: u64, seed: u64) -> Game {
+    let g = Game.on(s, place(s, first, seed))
+    g.step(.Reveal(first))
+    g
+}
+
+pub fn Game.flagged(g: Game, cell: u64) -> bool { cell < g.flag.len() && g.flag[cell] }
+
+pub fn Game.flags(g: Game) -> u64 {
+    let n: u64 = 0
+    for f in g.flag { if f { n += 1 } }
+    n
+}
+
+pub fn Game.opened(g: Game) -> u64 {
+    let n: u64 = 0
+    for s in g.shown { if s { n += 1 } }
+    n
+}
+
+priv fn Game.count(g: Game, cell: u64) -> u64 {
+    let near = g.setup.around(cell)
+    let n: u64 = 0
+    for k in 0..near.n { if g.drop[near.at[k]] { n += 1 } }
+    n
+}
+
+pub fn Game.seen(g: Game, cell: u64) -> Seen {
+    if cell >= g.shown.len() || !g.shown[cell] { return .Hidden }
+    if g.drop[cell] { return .Burst }
+    .Shown(g.count(cell))
+}
+
+pub fn Game.knowledge(g: Game) -> Knowledge {
+    Knowledge { setup: g.setup, seen: [g.seen(i) for i in 0..g.setup.cells()] }
+}
+
+/// What the screen shows. During play that is what the player knows plus their bandages. Drops
+/// appear only once the game is over.
+pub fn Game.tile(g: Game, cell: u64) -> Tile {
+    if cell >= g.shown.len() { return .Covered }
+    let over = g.status != Status.Playing
+    match g.seen(cell) {
+        .Shown(n) => return .Number(n)
+        .Burst => return .Burst
+        .Hidden => {}
+    }
+    if g.status == Status.Lost(Loss.TooEarly(cell)) { return .Hint }
+    if over && g.drop[cell] { return if g.flag[cell] || g.status == Status.Won { .Bandaged } else { .Drop } }
+    if !g.flag[cell] { return .Covered }
+    if over { .BadBandage } else { .Bandaged }
+}
+
+// Playing
+// -------
+
+/// Won exactly when every dry cell is open.
+priv fn Game.settle(mut g: Game) {
+    for i in 0..g.drop.len() { if !g.drop[i] && !g.shown[i] { return } }
+    g.status = .Won
+}
+
+/// Opens `cell` whether or not it is bandaged. A drop bursts and loses. A 0 opens everything
+/// reachable through zeros.
+pub fn Game.open(mut g: Game, cell: u64) {
+    if g.status != Status.Playing || cell >= g.shown.len() || g.shown[cell] { return }
+    if g.drop[cell] {
+        g.shown[cell] = true
+        g.flag[cell] = false
+        g.status = .Lost(.Burst(cell))
+        return
+    }
+    let todo: Vec<u64> = [cell]
+    while (try todo.pop()).ok() is .Some(c) {
+        if g.shown[c] { continue }
+        g.shown[c] = true
+        g.flag[c] = false
+        if g.count(c) > 0 { continue }
+        let near = g.setup.around(c)
+        for k in 0..near.n { if !g.shown[near.at[k]] { todo.push(near.at[k]) } }
+    }
+    g.settle()
+}
+
+/// The cells a chord on `cell` opens: when it shows a number and exactly that many neighbours are
+/// bandaged, its other hidden neighbours, row by row.
+pub fn Game.chord_targets(g: Game, cell: u64) -> Vec<u64> {
+    let .Shown(n) = g.seen(cell) else { return [] }
+    let near = g.setup.around(cell)
+    let flags: u64 = 0
+    for k in 0..near.n { if g.flagged(near.at[k]) { flags += 1 } }
+    if flags != n { return [] }
+    [near.at[k] for k in 0..near.n if !g.shown[near.at[k]] && !g.flag[near.at[k]]]
+}
+
+/// Dry hidden cells, those next to a number first.
+priv fn Game.dry_cells(g: Game) -> Vec<u64> {
+    let near_number: Vec<u64> = []
+    let far: Vec<u64> = []
+    for i in 0..g.drop.len() {
+        if g.drop[i] || g.shown[i] { continue }
+        let near = g.setup.around(i)
+        let touches = false
+        for k in 0..near.n { if g.shown[near.at[k]] { touches = true } }
+        if touches { near_number.push(i) } else { far.push(i) }
+    }
+    if near_number.len() > 0 { near_number } else { far }
+}
+
+/// The only way a game changes.
+pub fn Game.step(mut g: Game, a: Action) {
+    if g.status != Status.Playing { return }
+    match a {
+        .Reveal(cell) => if !g.flagged(cell) { g.open(cell) }
+        .Chord(cell) => for c in g.chord_targets(cell) { g.open(c) }
+        .Flag(cell) => if cell < g.shown.len() && !g.shown[cell] { g.flag[cell] = !g.flag[cell] }
+        .Assist(k) => {
+            if find_safe(g.knowledge()) is .Some(cell) {
+                g.status = .Lost(.TooEarly(cell))
+                return
+            }
+            let dry = g.dry_cells()
+            if dry.len() > 0 { g.open(dry[k % dry.len()]) }
+        }
+    }
+}

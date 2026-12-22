@@ -1,0 +1,246 @@
+/// The app, driven the way the page drives it: messages in, timers back.
+namespace bloodbender.play
+
+/// A timer that has not gone off yet.
+priv struct Due { at: u64, msg: Msg }
+
+priv struct Rig { app: App, due: Vec<Due> = [] }
+
+priv fn raw(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+priv fn Rig.open(vw: f32, vh: f32) -> Rig { Rig { app: App { vw, vh, seed: 7 } } }
+
+priv fn Rig.send(mut r: Rig, move msg: Msg) {
+    for later in on(mut r.app, move msg) { r.due.push(Due { at: r.app.now + later.ns, msg: later.msg.clone() }) }
+}
+
+/// Lets time pass, delivering timers when they are due.
+priv fn Rig.wait(mut r: Rig, ms: u64) {
+    for _ in 0..ms / 4 {
+        r.app.now += 4 * MS
+        let due = std.mem.replace(mut r.due, [])
+        for d in due {
+            if d.at <= r.app.now { r.send(d.msg.clone()) } else { r.due.push(Due { at: d.at, msg: d.msg.clone() }) }
+        }
+    }
+}
+
+priv fn Rig.press(mut r: Rig, cell: u64, button: Button, clicks: u32) {
+    r.send(.Down { cell, button, clicks })
+    if button == Button.Left { r.send(.Up(.Some(cell))) }
+}
+
+/// The game under way, or a fresh one that fails whatever is asserted next.
+priv fn Rig.game(r: Rig) -> bloodbender.Game {
+    if r.app.game is .Some(g) { g.clone() } else { bloodbender.Game.start(r.app.saved.setup, 0, 0) }
+}
+
+/// A cell that is hidden and holds a drop, or not.
+priv fn Rig.hidden(r: Rig, wet: bool) -> u64 {
+    let g = r.game()
+    for i in 0..r.app.saved.setup.cells() {
+        if g.seen(i) != bloodbender.Seen.Hidden { continue }
+        let try_it = g.clone()
+        try_it.open(i)
+        if (try_it.status is .Lost(_)) == wet { return i }
+    }
+    0
+}
+
+test "a click opens the cell under it" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    assert r.app.game is .Some(_)
+    assert r.app.tile(40) == bloodbender.Tile.Number(0)
+}
+
+test "a tap on a turned board finds the cell drawn there" {
+    let r = Rig.open(390.0, 844.0)
+    r.send(.Level(.Expert))
+    assert r.app.layout().turned
+    let l = r.app.layout()
+    // Row 1, column 5 of the 30 by 16 board is drawn at column 14, row 5.
+    assert l.spot(35) == (14, 5)
+    assert l.hit(14.5 * l.cell, 5.5 * l.cell) == Option.Some(35)
+    assert l.hit(-1.0, 5.0) is .None && l.hit(l.width(), 5.0) is .None
+}
+
+test "a right click bandages, but not before the game starts" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Right, 1)
+    assert r.app.game is .None
+    r.press(40, .Left, 1)
+    let cell = r.hidden(true)
+    r.press(cell, .Right, 1)
+    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    assert r.app.left() == 9
+    r.press(cell, .Left, 1)
+    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+}
+
+test "a long press with a finger bandages, and letting go opens nothing" {
+    let r = Rig.open(390.0, 844.0)
+    r.press(40, .Left, 1)
+    let cell = r.hidden(true)
+    r.app.touch = true
+    r.send(.Down { cell, button: .Left, clicks: 1 })
+    r.wait(500)
+    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    r.send(.Up(.Some(cell)))
+    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+}
+
+test "a double click on a finished number opens the rest around it" {
+    // Wherever the first number with a dry hidden neighbour is, bandage its drops and double-click it.
+    let opened: u64 = 0
+    for seed in 0..20u64 {
+        let r = Rig.open(960.0, 800.0)
+        r.app.seed = seed
+        r.press(40, .Left, 1)
+        let g = r.game()
+        let s = r.app.saved.setup
+        for c in 0..s.cells() {
+            if !(g.seen(c) is .Shown(_)) { continue }
+            let near = s.around(c)
+            let wet: Vec<u64> = []
+            let dry: Vec<u64> = []
+            for k in 0..near.n {
+                let q = near.at[k]
+                if g.seen(q) != bloodbender.Seen.Hidden { continue }
+                let probe = g.clone()
+                probe.open(q)
+                if probe.status is .Lost(_) { wet.push(q) } else { dry.push(q) }
+            }
+            if wet.len() == 0 || dry.len() == 0 { continue }
+            for q in wet { r.press(q, .Right, 1) }
+            r.press(c, .Left, 1)
+            assert r.app.tile(dry[0]) == bloodbender.Tile.Covered
+            r.press(c, .Left, 2)
+            for q in dry { assert r.app.tile(q) is .Number(_) }
+            opened += 1
+            break
+        }
+    }
+    assert opened >= 10
+}
+
+test "a burst drop floods the board, then the page rests" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    r.wait(1500)
+    let cell = r.hidden(true)
+    r.press(cell, .Left, 1)
+    assert r.app.status() == bloodbender.Status.Lost(bloodbender.Loss.Burst(cell))
+    assert r.app.note == Note.Burst && r.app.secs == 2
+    assert r.due.len() > 0
+    r.wait(4000)
+    assert r.due.len() == 0
+    assert r.app.saved.record(r.app.saved.setup).losses == 1
+    assert r.app.saved.pending is .None
+}
+
+test "the assist opens a dry cell when stuck and loses when it comes too early" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    let g = r.game()
+    let safe = bloodbender.find_safe(g.knowledge())
+    r.send(.Assist)
+    assert r.app.note == Note.Thinking
+    r.send(.Think(r.app.game_no))
+    match safe {
+        .Some(c) => assert r.app.tile(c) == bloodbender.Tile.Hint
+        .None => assert !(r.app.status() is .Lost(_))
+    }
+}
+
+test "playing the solver's cells through the page wins and is recorded" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    for _ in 0..81u64 {
+        let g = r.game()
+        if g.status != bloodbender.Status.Playing { break }
+        match bloodbender.find_safe(g.knowledge()) {
+            .Some(c) => r.press(c, .Left, 1)
+            .None => {
+                r.send(.Assist)
+                r.send(.Think(r.app.game_no))
+            }
+        }
+        r.wait(500)
+    }
+    assert r.app.status() == bloodbender.Status.Won
+    assert r.app.rank == 1 && r.app.left() == 0
+    assert r.app.saved.record(r.app.saved.setup).times.len() == 1
+}
+
+test "keys walk the board and open cells" {
+    let r = Rig.open(960.0, 800.0)
+    r.send(.Key(0x6c))
+    assert r.app.cursor == Option.Some(40)
+    r.send(.Key(0x6c))
+    r.send(.Key(0x6a))
+    assert r.app.cursor == Option.Some(50)
+    r.send(.Key(0x20))
+    assert r.app.tile(50) == bloodbender.Tile.Number(0)
+}
+
+test "leaving a game loses it, even by closing the page" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    let text = r.app.saved.encode()
+    r.send(.New)
+    assert r.app.saved.record(r.app.saved.setup).losses == 1
+    let next = App {}
+    next.load(raw(text))
+    assert next.saved.record(next.saved.setup).losses == 1
+    assert next.saved.pending is .None
+}
+
+test "every cell is drawn once, turned or not" {
+    for turned in [false, true] {
+        let a = App { turned: .Some(turned) }
+        a.saved.setup = bloodbender.Level.Expert.setup()
+        let l = a.layout()
+        let seen = [false for _ in 0..480u64]
+        for y in 0..l.rows {
+            for x in 0..l.cols {
+                let c = l.cell_at(x, y)
+                assert !seen[c] && l.spot(c) == (x, y)
+                seen[c] = true
+            }
+        }
+    }
+}
+
+test "best times are kept in order, five at most" {
+    let s = Saved {}
+    let b = s.setup
+    let ranks = [s.finish(b, true, t) for t in [50u64, 40, 60, 40, 70, 99, 10]]
+    assert ranks == [1, 1, 3, 2, 5, 0, 1]
+    assert s.record(b).times == [10, 40, 40, 50, 60]
+    let _ = s.finish(b, false, 0)
+    let r = s.record(b)
+    assert r.played == 8 && r.won == 7 && r.wins == 0 && r.losses == 1 && r.best_wins == 7
+}
+
+test "what is saved comes back, and junk is refused" {
+    let s = Saved { cell: 24, custom: true, pending: .Some(bloodbender.Level.Expert.setup()) }
+    let _ = s.finish(bloodbender.Level.Expert.setup(), true, 321)
+    s.pending = .Some(bloodbender.Level.Beginner.setup())
+    let text = s.encode()
+    assert Saved.decode(raw(text)) == Option.Some(s)
+    verify.property(seed: 9, trials: 500) { mut t =>
+        // Cut short or changed anywhere, it never traps.
+        let bytes = raw(text)
+        let i = t.pick(bytes.len())
+        bytes[i] = t.pick(256).to_u8()
+        let _ = Saved.decode(bytes)
+        let short: Vec<u8> = [bytes[k] for k in 0..i]
+        let _ = Saved.decode(short)
+        true
+    }
+}

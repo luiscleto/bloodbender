@@ -1,0 +1,380 @@
+/// The laws. Each is stated in plain English, over definitions written to be obviously right
+/// rather than fast. They are minebender's laws, which its owner approved one by one.
+///
+/// Bend proves such laws for every board. Blood checks them here in two ways: in every state and
+/// every move of every game on small boards (`verify`'s model checker, which walks them all), and
+/// on random games on bigger ones.
+namespace bloodbender
+
+// Definitions
+// -----------
+
+priv fn dist(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// Two different cells that touch, by a side or a corner.
+priv fn adjacent(s: Setup, p: u64, q: u64) -> bool {
+    p != q && dist(p % s.w, q % s.w) <= 1 && dist(p / s.w, q / s.w) <= 1
+}
+
+/// The number a dry cell must show.
+priv fn number(s: Setup, layout: Vec<bool>, p: u64) -> u64 {
+    let n: u64 = 0
+    for q in 0..s.cells() { if layout[q] && adjacent(s, p, q) { n += 1 } }
+    n
+}
+
+/// The layout could be the real one, given everything the player sees.
+priv fn consistent(k: Knowledge, layout: Vec<bool>) -> bool {
+    let total: u64 = 0
+    for d in layout { if d { total += 1 } }
+    if total != k.setup.drops { return false }
+    for p in 0..k.setup.cells() {
+        match k.seen[p] {
+            .Hidden => {}
+            .Shown(n) => if layout[p] || number(k.setup, layout, p) != n { return false }
+            .Burst => if !layout[p] { return false }
+        }
+    }
+    true
+}
+
+/// Every layout with exactly the right number of drops.
+priv fn layouts(s: Setup) -> Vec<Vec<bool>> {
+    let out: Vec<Vec<bool>> = []
+    let n = s.cells()
+    for bits in 0..(1u64 << n) {
+        let layout = [(bits >> i) & 1 == 1 for i in 0..n]
+        let total: u64 = 0
+        for d in layout { if d { total += 1 } }
+        if total == s.drops { out.push(move layout) }
+    }
+    out
+}
+
+/// For each cell: hidden, and dry in every layout that fits what the player sees.
+priv fn provably_safe(k: Knowledge, all: Vec<Vec<bool>>) -> Vec<bool> {
+    let safe = [k.seen[p] == Seen.Hidden for p in 0..k.setup.cells()]
+    for layout in all {
+        if !consistent(k, layout) { continue }
+        for p in 0..layout.len() { if layout[p] { safe[p] = false } }
+    }
+    safe
+}
+
+/// For each cell: some path leads to it from `p`, stepping between touching cells and leaving only
+/// dry cells that show 0.
+priv fn zero_reach(s: Setup, layout: Vec<bool>, p: u64) -> Vec<bool> {
+    let reach = [i == p for i in 0..s.cells()]
+    let grew = true
+    while grew {
+        grew = false
+        for a in 0..s.cells() {
+            if !reach[a] || layout[a] || number(s, layout, a) != 0 { continue }
+            for b in 0..s.cells() {
+                if adjacent(s, a, b) && !reach[b] { reach[b] = true; grew = true }
+            }
+        }
+    }
+    reach
+}
+
+priv fn hidden(g: Game, p: u64) -> bool { g.seen(p) == Seen.Hidden }
+
+// Laws about a game
+// -----------------
+
+/// The first law that a game on this layout breaks, or "".
+priv fn broken_state(layout: Vec<bool>, g: Game) -> str {
+    let k = g.knowledge()
+    let cells = g.setup.cells()
+
+    // The real board always fits what the player sees.
+    if !consistent(k, layout) { return "bridge" }
+
+    // The game is won exactly when every dry cell is open.
+    let all_open = true
+    for p in 0..cells { if !layout[p] && hidden(g, p) { all_open = false } }
+    if (g.status == Status.Won) != all_open { return "won_iff" }
+
+    for p in 0..cells {
+        let tile = g.tile(p)
+        // Only hidden cells carry bandages.
+        if g.flagged(p) && !hidden(g, p) { return "flags_hidden" }
+        match g.status {
+            // During play, the screen shows exactly what the player knows, and their bandages.
+            .Playing => {
+                let want: Tile = match g.seen(p) {
+                    .Hidden => if g.flagged(p) { .Bandaged } else { .Covered }
+                    .Shown(n) => .Number(n)
+                    .Burst => .Burst
+                }
+                if tile != want { return "display_play" }
+            }
+            // After a burst, the screen shows the drop that burst.
+            .Lost(.Burst(b)) => if p == b && tile != Tile.Burst { return "display_burst" }
+            // After the assist is pressed too early, the screen shows the cell that was safe.
+            .Lost(.TooEarly(c)) => if p == c && tile != Tile.Hint { return "display_hint" }
+            .Won => {}
+        }
+        // Once the game is over, no drop stays covered.
+        if g.status != Status.Playing && layout[p] && tile == Tile.Covered { return "display_drops" }
+    }
+    ""
+}
+
+// Laws about a move
+// -----------------
+
+/// The first law that playing `a` in `g` breaks, or "". `after` is what the game made of it, and
+/// `all` every layout of the board.
+priv fn broken_move(layout: Vec<bool>, all: Vec<Vec<bool>>, g: Game, a: Action, after: Game) -> str {
+    let s = g.setup
+    let cells = s.cells()
+
+    // Once the game is won or lost, no action changes anything.
+    if g.status != Status.Playing { return if after == g { "" } else { "frozen" } }
+
+    // An open cell stays open, showing the same thing.
+    for p in 0..cells {
+        if !hidden(g, p) && after.seen(p) != g.seen(p) { return "monotone" }
+    }
+
+    match a {
+        .Reveal(p) => {
+            // Clicking a bandaged cell does nothing.
+            if g.flagged(p) { return if after == g { "" } else { "reveal_flagged" } }
+            if !hidden(g, p) { return if after == g { "" } else { "reveal_open" } }
+            if layout[p] {
+                // Opening a drop loses, naming that drop, and shows it burst.
+                if after.status != Status.Lost(Loss.Burst(p)) || after.seen(p) != Seen.Burst { return "open_drop" }
+            } else if after.status is .Lost(_) {
+                // Opening a dry cell never loses.
+                return "open_safe"
+            }
+            // Opening a cell opens every cell reached from it through zeros, and nothing else.
+            let reach = zero_reach(s, layout, p)
+            for q in 0..cells {
+                if reach[q] && hidden(after, q) { return "flood_complete" }
+                if !reach[q] && hidden(g, q) && !hidden(after, q) { return "flood_exact" }
+            }
+        }
+        .Chord(p) => {
+            // Chording a number with exactly that many bandaged neighbours opens its other hidden
+            // neighbours, one by one, row by row. Otherwise it does nothing.
+            let want = g.clone()
+            if g.seen(p) is .Shown(n) {
+                let flags: u64 = 0
+                for q in 0..cells { if adjacent(s, p, q) && g.flagged(q) { flags += 1 } }
+                if flags == n {
+                    for q in 0..cells {
+                        if adjacent(s, p, q) && hidden(g, q) && !g.flagged(q) { want.step(.Reveal(q)) }
+                    }
+                }
+            }
+            if after != want { return "chord" }
+        }
+        .Flag(p) => {
+            // Bandages are not knowledge.
+            if after.knowledge() != g.knowledge() || after.status != g.status { return "flag_no_knowledge" }
+            // Bandaging a hidden cell toggles it, and leaves every other cell alone. Bandaging an
+            // open cell does nothing.
+            for q in 0..cells {
+                let want = if q == p && hidden(g, p) { !g.flagged(q) } else { g.flagged(q) }
+                if after.flagged(q) != want { return "flag_toggle" }
+            }
+        }
+        .Assist(_) => {
+            let safe = provably_safe(g.knowledge(), all)
+            let stuck = true
+            for x in safe { if x { stuck = false } }
+            if stuck {
+                // Pressing the assist when stuck opens a dry cell, exactly as clicking it would
+                // with its bandage off.
+                for p in 0..cells {
+                    if layout[p] || !hidden(g, p) { continue }
+                    let want = g.clone()
+                    if want.flagged(p) { want.step(.Flag(p)) }
+                    want.step(.Reveal(p))
+                    if want == after { return "" }
+                }
+                return "assist_stuck"
+            }
+            // Pressing it when some cell is provably safe loses, names a provably safe cell, and
+            // changes nothing the player knows.
+            let .Lost(.TooEarly(p)) = after.status else { return "assist_too_early" }
+            if p >= cells || !safe[p] || after.knowledge() != g.knowledge() { return "assist_too_early" }
+        }
+    }
+    ""
+}
+
+// Every game on a small board
+// ---------------------------
+
+/// A layout, the game played on it so far, and the law the last move broke, if any.
+@derive(Eq, Hash)
+priv struct Played { layout: Vec<bool>, game: Game, broken: str }
+
+/// `flags` false leaves out bandages and chords, for bigger boards. Games on different layouts never
+/// meet, so a big walk splits by layout into `parts` that run at the same time.
+priv struct EveryGame { setup: Setup, all: Vec<Vec<bool>>, flags: bool, part: u64, parts: u64 }
+
+impl verify.Model<Played, Action> for EveryGame {
+    fn init(m: Self, mut out: Vec<Played>) {
+        for i in 0..m.all.len() {
+            if i % m.parts != m.part { continue }
+            let layout = m.all[i].clone()
+            out.push(Played { layout: layout.clone(), game: Game.on(m.setup, move layout), broken: "" })
+        }
+    }
+    fn actions(m: Self, _s: Played, mut out: Vec<Action>) {
+        for p in 0..m.setup.cells() {
+            out.push(.Reveal(p))
+            if m.flags { out.push(.Flag(p)); out.push(.Chord(p)) }
+        }
+        for k in 0..3u64 { out.push(.Assist(k)) }
+    }
+    fn step(m: Self, s: Played, a: Action) -> Option<Played> {
+        let game = s.game.clone()
+        game.step(a)
+        let broken = broken_move(s.layout, m.all, s.game, a, game)
+        .Some(Played { layout: s.layout.clone(), game: move game, broken: move broken })
+    }
+    fn check(_m: Self, s: Played, mut broken: Vec<verify.FailureId>) {
+        let law = if s.broken.is_empty() { broken_state(s.layout, s.game) } else { s.broken.clone() }
+        if !law.is_empty() { broken.push(verify.FailureId.invariant("laws", .Custom(move law))) }
+    }
+}
+
+impl verify.Named<Action> for EveryGame {
+    fn action_name(_m: Self, a: Action) -> str { std.text.show(a) }
+}
+
+priv fn every_game(setup: Setup, flags: bool, part: u64, parts: u64) needs { std.test.Asserts } {
+    let model = EveryGame { setup, all: layouts(setup), flags, part, parts }
+    let report = verify.spec<EveryGame, Played, Action>(move model).try_explore(.{ name: "every game" })
+    report.verdict.assert_proved()
+}
+
+const SIX_1: Setup = Setup { w: 3, h: 2, drops: 1 }
+const SIX_2: Setup = Setup { w: 3, h: 2, drops: 2 }
+const EIGHT: Setup = Setup { w: 4, h: 2, drops: 2 }
+const NINE: Setup = Setup { w: 3, h: 3, drops: 2 }
+const TWELVE: Setup = Setup { w: 4, h: 3, drops: 3 }
+
+test "every game on 3 by 2 with 1 drop" { every_game(SIX_1, true, 0, 1) }
+test "every game on 3 by 2 with 2 drops" { every_game(SIX_2, true, 0, 1) }
+test "every game on 4 by 2 with 2 drops, part 1 of 4" { every_game(EIGHT, true, 0, 4) }
+test "every game on 4 by 2 with 2 drops, part 2 of 4" { every_game(EIGHT, true, 1, 4) }
+test "every game on 4 by 2 with 2 drops, part 3 of 4" { every_game(EIGHT, true, 2, 4) }
+test "every game on 4 by 2 with 2 drops, part 4 of 4" { every_game(EIGHT, true, 3, 4) }
+test "every game without bandages on 3 by 3 with 2 drops" { every_game(NINE, false, 0, 1) }
+test "every game without bandages on 4 by 3 with 3 drops, part 1 of 8" { every_game(TWELVE, false, 0, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 2 of 8" { every_game(TWELVE, false, 1, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 3 of 8" { every_game(TWELVE, false, 2, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 4 of 8" { every_game(TWELVE, false, 3, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 5 of 8" { every_game(TWELVE, false, 4, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 6 of 8" { every_game(TWELVE, false, 5, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 7 of 8" { every_game(TWELVE, false, 6, 8) }
+test "every game without bandages on 4 by 3 with 3 drops, part 8 of 8" { every_game(TWELVE, false, 7, 8) }
+
+// Random games on bigger boards
+// -----------------------------
+
+/// Random moves, mostly careful ones so games last: open what is provably safe, bandage, chord,
+/// press the assist, and now and then click blindly.
+priv fn random_game(mut t: std.Tape, s: Setup, all: Vec<Vec<bool>>) -> bool {
+    let layout = all[t.pick(all.len())].clone()
+    let g = Game.on(s, layout.clone())
+    for _ in 0..24u64 {
+        let cell = t.pick(s.cells())
+        let a: Action = match t.pick(8) {
+            0 => .Reveal(cell)
+            1 | 2 => .Flag(cell)
+            3 => .Chord(cell)
+            4 => .Assist(cell)
+            _ => match find_safe(g.knowledge()) { .Some(c) => .Reveal(c), .None => .Assist(cell) }
+        }
+        let after = g.clone()
+        after.step(a)
+        if broken_move(layout, all, g, a, after) != "" || broken_state(layout, after) != "" { return false }
+        g = move after
+    }
+    true
+}
+
+test "random games on 4 by 4 with 4 drops" {
+    let s = Setup { w: 4, h: 4, drops: 4 }
+    let all = layouts(s)
+    verify.property(seed: 1, trials: 400) { mut t => random_game(mut t, s, all) }
+}
+
+test "random games on 6 by 3 with 3 drops" {
+    let s = Setup { w: 6, h: 3, drops: 3 }
+    let all = layouts(s)
+    verify.property(seed: 2, trials: 400) { mut t => random_game(mut t, s, all) }
+}
+
+test "random games on 5 by 4 with 6 drops" {
+    let s = Setup { w: 5, h: 4, drops: 6 }
+    let all = layouts(s)
+    verify.property(seed: 3, trials: 40) { mut t => random_game(mut t, s, all) }
+}
+
+// Levels and new boards
+// ---------------------
+
+test "levels are Windows XP's" {
+    assert Level.Beginner.setup() == Setup { w: 9, h: 9, drops: 10 }
+    assert Level.Intermediate.setup() == Setup { w: 16, h: 16, drops: 40 }
+    assert Level.Expert.setup() == Setup { w: 30, h: 16, drops: 99 }
+}
+
+test "custom levels are limited as Windows XP limits them" {
+    verify.property(seed: 4, trials: 2000) { mut t =>
+        let w = t.pick(50)
+        let h = t.pick(50)
+        let drops = t.pick(1200)
+        let s = Level.Custom { w, h, drops }.setup()
+        let cw: u64 = if w < 9 { 9 } else if w > 30 { 30 } else { w }
+        let ch: u64 = if h < 9 { 9 } else if h > 25 { 25 } else { h }
+        let cd: u64 = if drops < 10 { 10 } else if drops > 999 { 999 } else { drops }
+        s == Setup { w: cw, h: ch, drops: if cd > cw * ch - 10 { cw * ch - 10 } else { cd } }
+    }
+}
+
+test "new boards have the right shape and drops, a dry first click, and an opening when it fits" {
+    verify.property(seed: 5, trials: 3000) { mut t =>
+        let w = 1 + t.pick(30)
+        let h = 1 + t.pick(25)
+        let s = Setup { w, h, drops: t.pick(w * h) }
+        let first = t.pick(w * h)
+        let layout = place(s, first, t.draw<u64>())
+        let total: u64 = 0
+        for d in layout { if d { total += 1 } }
+        let ok = layout.len() == w * h && total == s.drops && !layout[first]
+        if s.drops + 9 <= w * h {
+            for q in 0..w * h { if layout[q] && adjacent(s, first, q) { ok = false } }
+        }
+        ok
+    }
+}
+
+// Self-play
+// ---------
+
+/// Plays the solver's safe cell, or the assist when there is none. A right solver never loses.
+priv fn self_play(level: Level, seed: u64) -> Status {
+    let s = level.setup()
+    let g = Game.start(s, s.w * (s.h / 2) + s.w / 2, seed)
+    let moves: u64 = 0
+    while g.status == Status.Playing && moves <= s.cells() {
+        g.step(match find_safe(g.knowledge()) { .Some(c) => .Reveal(c), .None => .Assist(moves) })
+        moves += 1
+    }
+    g.status
+}
+
+test "self-play wins 40 Beginner games" { for i in 0..40u64 { assert self_play(.Beginner, i) == Status.Won } }
+test "self-play wins 15 Intermediate games" { for i in 0..15u64 { assert self_play(.Intermediate, i) == Status.Won } }
+test "self-play wins 5 Expert games" { for i in 0..5u64 { assert self_play(.Expert, i) == Status.Won } }

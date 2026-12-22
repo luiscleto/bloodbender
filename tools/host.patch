@@ -1,0 +1,57 @@
+diff -u a/host.js b/host.js
+--- a/host.js
++++ b/host.js
+@@ -858,7 +858,7 @@
+     failRuntime(err, true)
+   }
+   const [wasmRes, renRes] = await Promise.allSettled([
+-    load('surface.wasm').then(r => r.arrayBuffer()),
++    load('blood/surface.wasm').then(r => r.arrayBuffer()),
+     renderer(back, onDeviceLost, overlayBack),
+   ])
+   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
+@@ -1111,7 +1111,7 @@
+       lastInputWasPointer = true
+       access.classList.add('pointer-focus')
+       accessOverlay.classList.add('pointer-focus')
+-      if (pointer !== null || e.button !== 0 || !e.isPrimary) return
++      if (pointer !== null || e.button > 2 || !e.isPrimary) return
+       if (isInputElement(e.target)) {
+         if (point(ev.down, e)) send(ev.cancel)
+         return
+diff -u a/render.js b/render.js
+--- a/render.js
++++ b/render.js
+@@ -9,10 +9,10 @@
+   [FACE.regular]: '400 {s}px system-ui,sans-serif',
+   [FACE.medium]: '500 {s}px system-ui,sans-serif',
+   [FACE.semibold]: '600 {s}px system-ui,sans-serif',
+-  [FACE.bold]: '700 {s}px system-ui,sans-serif',
+-  [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
++  [FACE.bold]: '400 {s}px Anton,Impact,sans-serif',
++  [FACE.mono]: '400 {s}px OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace',
+   [FACE.light]: '300 {s}px system-ui,sans-serif',
+-  [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
++  [FACE.tabularMono]: '700 {s}px OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace',
+ }
+ 
+ export const load = async path => {
+diff -u a/window.js b/window.js
+--- a/window.js
++++ b/window.js
+@@ -115,6 +115,7 @@
+   if (typeof e.__wasm_call_ctors === 'function') guard(() => e.__wasm_call_ctors())
+   const handle = guard(() => e.open_surface(width, height, reduced ? 1 : 0))
+   if (!handle) throw Error('Failed to open window')
++  globalThis.onBloodOpen?.(e, handle, alloc)
+ 
+   let headerPtr
+   try {
+@@ -284,6 +285,7 @@
+         }
+         lastFocus = focus
+         lastFocusRev = focusRev
++        globalThis.onBloodStep?.()
+         return {
+           abi,
+           quit: !!(flags & FLAG_QUIT),

@@ -1,0 +1,8 @@
+/// Everything about playing that is not a rule or a picture: input, the clock, levels, statistics.
+Package {
+    name: "bloodbender.play"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "bloodbender", source: .Path { path: "../game" } }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

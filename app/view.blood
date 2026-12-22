@@ -1,0 +1,559 @@
+/// Everything on screen. Red means blood: nothing that is safe is ever drawn in it.
+namespace bloodbender.app
+
+const GROUND: u32 = 0x0a0a0a
+const PANEL: u32 = 0x141414
+const LINE: u32 = 0x2b2b2b
+const COVER: u32 = 0x2a2a2a
+const COVER_HOVER: u32 = 0x404040
+const OPEN: u32 = 0x101010
+const INK: u32 = 0xf2f2f2
+const GREY: u32 = 0xa2a2a2
+const DIM: u32 = 0x747474
+const RED: u32 = 0xdc1f3a
+const BRIGHT: u32 = 0xff4258
+const CLOT: u32 = 0x7d1023
+const SKIN: u32 = 0xe9c9a2
+const PAD: u32 = 0xfbf1e2
+
+// The page maps these faces to its fonts: OpenMono, OpenMono Bold and Anton.
+const MONO: u8 = ui.FACE_MONO
+const STRONG: u8 = ui.FACE_TABULAR_MONO
+const POSTER: u8 = ui.FACE_BOLD
+
+/// Paint blocks per cell side, for the dithered blood.
+const GRAIN: u64 = 4
+/// Seconds the blood takes to cross one cell.
+const FLOW: f32 = 0.05
+
+priv fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// Greys that warm up as the number grows, never to red.
+priv fn number_ink(n: u64) -> u32 {
+    [0u32, 0x9a9a9a, 0xd6d6d6, 0xffffff, 0xffe3a8, 0xffcf70, 0xf7b733, 0xe89a1c, 0xd98200][n]
+}
+
+/// A fixed pseudo-random number from 0 to 1 for a place on screen.
+priv fn noise(a: u64, b: u64) -> f32 { (std.rand.splitmix_word(a, b) % 1000).to_f32() / 1000.0 }
+
+/// 4 by 4 ordered dither, from 0 to 1.
+priv fn dither(x: u64, y: u64) -> f32 {
+    let bayer: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+    (bayer[(y % 4) * 4 + x % 4].to_f32() + 0.5) / 16.0
+}
+
+priv fn fixed(w: f32, h: f32) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } } }
+
+priv fn paint(mut v: ui.View<bloodbender.play.Msg>, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink(rgb) })
+}
+
+priv fn text(mut v: ui.View<bloodbender.play.Msg>, key: str, s: str, w: f32, h: f32, size: f32, face: u8, rgb: u32, align: ui.TextAlign) {
+    let st = v.style(ui.Style {
+        color: .Some(ink(rgb)), font: ui.Font.aligned(size, face, align), text_align: .Some(align)
+    })
+    v.text_box(key, s, .Fixed { pt: w }, .Fixed { pt: h }, st)
+}
+
+// Shapes
+// ------
+// Blood's web host draws rectangles and text only, so shapes are rows of rectangles, one per
+// screen pixel (`dot` points) high.
+
+/// Fills a convex outline.
+priv fn fill(mut v: ui.View<bloodbender.play.Msg>, outline: [ui.canvas.Pt], dot: f32, rgb: u32) {
+    let top: f32 = outline[0].y
+    let bottom: f32 = top
+    for p in outline {
+        top = std.f32.min(top, p.y)
+        bottom = std.f32.max(bottom, p.y)
+    }
+    let color = ink(rgb)
+    let y = std.f32.floor(top / dot) * dot
+    while y < bottom {
+        let mid = y + dot / 2.0
+        let left: f32 = 1.0e9
+        let right: f32 = -1.0e9
+        for i in 0..outline.len() {
+            let a = outline[i]
+            let b = outline[(i + 1) % outline.len()]
+            if (a.y <= mid) == (b.y <= mid) { continue }
+            let x = a.x + (b.x - a.x) * (mid - a.y) / (b.y - a.y)
+            left = std.f32.min(left, x)
+            right = std.f32.max(right, x)
+        }
+        if right > left { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y, right - left, dot), fill: color }) }
+        y += dot
+    }
+}
+
+/// A drop, in the proportions of Blood's own, `size` tall and centred on `(cx, cy)`.
+priv fn drop(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, rgb: u32) {
+    let r = 0.351 * size
+    let outline: Vec<ui.canvas.Pt> = [ui.canvas.Pt.new(cx, cy - 0.5 * size)]
+    // The round part runs from 30 degrees above the right side to 30 above the left.
+    for i in 0..13u64 {
+        let turn: f32 = -0.5236 + 4.1888 * i.to_f32() / 12.0
+        outline.push(ui.canvas.Pt.new(cx + r * std.f32.cos(turn), cy + 0.149 * size + r * std.f32.sin(turn)))
+    }
+    fill(mut v, outline, dot, rgb)
+}
+
+/// A point `along` and `across` a line that rises to the right through `(cx, cy)`.
+priv fn slanted(cx: f32, cy: f32, along: f32, across: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(cx + (along + across) * 0.7071, cy + (across - along) * 0.7071)
+}
+
+/// A slanted strip `w` long and `h` thick, its corners cut by `cut`.
+priv fn strip(cx: f32, cy: f32, w: f32, h: f32, cut: f32) -> Vec<ui.canvas.Pt> {
+    let x = w / 2.0
+    let y = h / 2.0
+    [
+        slanted(cx, cy, cut - x, -y), slanted(cx, cy, x - cut, -y), slanted(cx, cy, x, cut - y), slanted(cx, cy, x, y - cut),
+        slanted(cx, cy, x - cut, y), slanted(cx, cy, cut - x, y), slanted(cx, cy, -x, y - cut), slanted(cx, cy, -x, cut - y),
+    ]
+}
+
+/// A sticking plaster. A wrong one is grey and struck through.
+priv fn bandage(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, wrong: bool) {
+    let h = size * 0.38
+    let pad = if wrong { 0x9a9a9a } else { PAD }
+    fill(mut v, strip(cx, cy, size * 1.08, h, h * 0.3), dot, if wrong { 0x5c5c5c } else { SKIN })
+    fill(mut v, strip(cx, cy, size * 0.36, h, 0.0), dot, pad)
+    for along in [-0.36f32, 0.36] {
+        for across in [-0.09f32, 0.09] {
+            let p = slanted(cx, cy, along * size, across * size)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.x - 0.75, p.y - 0.75, 1.5, 1.5), fill: ink(pad) })
+        }
+    }
+    if wrong {
+        let r = size * 0.42
+        let w = size * 0.07
+        fill(mut v, [ui.canvas.Pt.new(cx - r - w, cy - r + w), ui.canvas.Pt.new(cx - r + w, cy - r - w), ui.canvas.Pt.new(cx + r + w, cy + r - w), ui.canvas.Pt.new(cx + r - w, cy + r + w)], dot, INK)
+    }
+}
+
+/// The drop that burst: a pool, spikes thrown out of it, and a few beads further out.
+priv fn splat(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, seed: u64) {
+    let pool = [ui.canvas.Pt.new(
+        cx + 0.25 * size * std.f32.cos(0.5236 * i.to_f32()), cy + 0.25 * size * std.f32.sin(0.5236 * i.to_f32()),
+    ) for i in 0..12u64]
+    fill(mut v, pool, dot, GROUND)
+    for i in 0..9u64 {
+        let turn = 0.698 * (i.to_f32() + 0.6 * noise(seed, i))
+        let far = size * (0.34 + 0.14 * noise(seed + 1, i))
+        let c = std.f32.cos(turn)
+        let s = std.f32.sin(turn)
+        let w = 0.08 * size
+        fill(mut v, [ui.canvas.Pt.new(cx - s * w, cy + c * w), ui.canvas.Pt.new(cx + c * far, cy + s * far), ui.canvas.Pt.new(cx + s * w, cy - c * w)], dot, GROUND)
+        let bead = size * (0.03 + 0.03 * noise(seed + 2, i))
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(cx + c * far - bead, cy + s * far - bead, 2.0 * bead, 2.0 * bead), fill: ink(GROUND), radius: bead
+        })
+    }
+}
+
+// The board
+// ---------
+
+/// Where the blood comes from: the drop that burst, or the cell that was safe.
+priv fn source(a: bloodbender.play.App) -> Option<u64> {
+    match a.status() {
+        .Lost(.Burst(c)) => .Some(c)
+        .Lost(.TooEarly(c)) => .Some(c)
+        _ => .None
+    }
+}
+
+/// How far a cell is from the source, in cells.
+priv fn reach(l: bloodbender.play.Layout, from: u64, cell: u64) -> f32 {
+    let (ax, ay) = l.spot(from)
+    let (bx, by) = l.spot(cell)
+    std.f32.hypot(ax.to_f32() - bx.to_f32(), ay.to_f32() - by.to_f32())
+}
+
+/// How bloody a cell is, from 0 to 1, when the blood has run for `t` seconds.
+priv fn soaked(l: bloodbender.play.Layout, from: u64, cell: u64, t: f32) -> f32 {
+    let far = reach(l, from, cell)
+    let come = std.f32.clamp((t - far * FLOW) / 0.4, 0.0, 1.0)
+    come * std.f32.clamp(0.9 - 0.05 * far, 0.3, 0.9)
+}
+
+priv fn draw_tiles(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+    let gap: f32 = 1.0
+    let c = l.cell
+    paint(mut v, 0.0, 0.0, l.width(), l.height(), GROUND)
+    for cell in 0..l.setup.cells() {
+        let (x, y) = l.spot(cell)
+        let px = x.to_f32() * c
+        let py = y.to_f32() * c
+        let tile = a.tile(cell)
+        let held = if a.press is .Some(p) { p.cell == cell } else { false }
+        let rgb = match tile {
+            .Number(_) => OPEN
+            .Hint => INK
+            .Covered if held => OPEN
+            _ => if a.hover == Option.Some(cell) && !a.over() { COVER_HOVER } else { COVER }
+        }
+        paint(mut v, px, py, c - gap, c - gap, rgb)
+        if tile is .Covered && !held { paint(mut v, px, py, c - gap, 1.0, 0x4a4a4a) }
+        if a.cursor == Option.Some(cell) {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(px, py, c - gap, c - gap), fill: ui.Color.clear(), border_w: 2.0, border_color: ink(INK)
+            })
+        }
+    }
+}
+
+/// The blood, in dithered blocks, joined along each row to keep the count down.
+priv fn draw_blood(a: bloodbender.play.App, l: bloodbender.play.Layout, from: u64, t: f32, mut v: ui.View<bloodbender.play.Msg>) {
+    let b = l.cell / GRAIN.to_f32()
+    for y in 0..l.rows {
+        for gy in 0..GRAIN {
+            let start: Option<f32> = .None
+            let top = (y * GRAIN + gy).to_f32() * b
+            for x in 0..l.cols {
+                let cell = l.cell_at(x, y)
+                let wet = if a.tile(cell) is .Hint { 0.0 } else { soaked(l, from, cell, t) }
+                for gx in 0..GRAIN {
+                    let left = (x * GRAIN + gx).to_f32() * b
+                    if dither(x * GRAIN + gx, y * GRAIN + gy) < wet {
+                        if start is .None { start = .Some(left) }
+                    } else if start is .Some(s) {
+                        paint(mut v, s, top, left - s, b, CLOT)
+                        start = .None
+                    }
+                }
+            }
+            if start is .Some(s) { paint(mut v, s, top, l.width() - s, b, CLOT) }
+        }
+    }
+    // Every drop bursts as the blood reaches it.
+    for cell in 0..l.setup.cells() {
+        let hit = match a.tile(cell) { .Drop => true, .Burst => true, _ => false }
+        if !hit || t < reach(l, from, cell) * FLOW { continue }
+        let (x, y) = l.spot(cell)
+        let rgb = if cell == from { BRIGHT } else { RED }
+        paint(mut v, x.to_f32() * l.cell, y.to_f32() * l.cell, l.cell - 1.0, l.cell - 1.0, rgb)
+    }
+}
+
+/// Runs of blood under the board, once it has reached the bottom row.
+priv fn draw_drips(l: bloodbender.play.Layout, from: u64, t: f32, seed: u64, mut v: ui.View<bloodbender.play.Msg>) {
+    let b = l.cell / GRAIN.to_f32()
+    for x in 0..l.cols * GRAIN {
+        if noise(seed, x) > 0.3 { continue }
+        let cell = l.cell_at(x / GRAIN, l.rows - 1)
+        let run = std.f32.clamp((t - reach(l, from, cell) * FLOW - 0.3) / 1.4, 0.0, 1.0)
+        let long = (1.0 - (1.0 - run) * (1.0 - run)) * (6.0 + 30.0 * noise(seed + 1, x))
+        if long <= 0.5 { continue }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x.to_f32() * b, -b / 2.0, b, long + b / 2.0), fill: ink(CLOT), radius: b / 2.0
+        })
+    }
+}
+
+priv fn draw_marks(a: bloodbender.play.App, l: bloodbender.play.Layout, t: f32, mut v: ui.View<bloodbender.play.Msg>) {
+    for cell in 0..l.setup.cells() {
+        let (x, y) = l.spot(cell)
+        let cx = (x.to_f32() + 0.5) * l.cell - 0.5
+        let cy = (y.to_f32() + 0.5) * l.cell - 0.5
+        match a.tile(cell) {
+            .Bandaged => bandage(mut v, cx, cy, l.cell * 0.72, a.dot, false)
+            .BadBandage => bandage(mut v, cx, cy, l.cell * 0.72, a.dot, true)
+            .Burst => splat(mut v, cx, cy, l.cell * 0.95, a.dot, a.game_no)
+            .Drop => if source(a) is .Some(from) {
+                if t >= reach(l, from, cell) * FLOW { drop(mut v, cx, cy, l.cell * 0.68, a.dot, GROUND) }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn draw_numbers(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+    let styles = [v.style(ui.Style {
+        color: .Some(ink(number_ink(n)))
+        font: ui.Font.aligned(l.cell * 0.62, STRONG, .Center)
+        text_align: .Some(.Center)
+    }) for n in 0..9u64]
+    let hint = v.style(ui.Style {
+        color: .Some(ink(GROUND)), font: ui.Font.aligned(l.cell * 0.62, STRONG, .Center), text_align: .Some(.Center)
+    })
+    let side: ui.Sizing = .Fixed { pt: l.cell }
+    for y in 0..l.rows {
+        v.row_ix(y, fixed(l.width(), l.cell)) { mut v =>
+            for x in 0..l.cols {
+                match a.tile(l.cell_at(x, y)) {
+                    .Number(n) if n > 0 => v.text_box("c$x", "$n", side, side, styles[n])
+                    .Hint => v.text_box("c$x", "✓", side, side, hint)
+                    _ => v.spacer("c$x", side, side)
+                }
+            }
+        }
+    }
+}
+
+/// The board in words: the cell under the keyboard cursor, or just the size.
+priv fn board_words(a: bloodbender.play.App) -> str {
+    let s = a.saved.setup
+    let .Some(cell) = a.cursor else { return "board, ${s.w} by ${s.h}" }
+    let what = match a.tile(cell) {
+        .Covered => "covered"
+        .Bandaged => "bandaged"
+        .Number(0) => "empty"
+        .Number(n) => "$n"
+        .Burst => "burst drop"
+        .Drop => "drop"
+        .BadBandage => "wrong bandage"
+        .Hint => "was provably dry"
+    }
+    "row ${cell / s.w + 1}, column ${cell % s.w + 1}, $what"
+}
+
+priv fn draw_board(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+    let t = a.bleeding()
+    let full = fixed(l.width(), l.height())
+    v.stack("board", full) { mut v =>
+        v.col("tiles", full) { mut v => draw_tiles(a, l, mut v) }
+        if source(a) is .Some(from) {
+            v.col("blood", full) { mut v => draw_blood(a, l, from, t, mut v) }
+        }
+        v.col("marks", full) { mut v => draw_marks(a, l, t, mut v) }
+        v.col("numbers", full) { mut v => draw_numbers(a, l, mut v) }
+        // A clear sheet on top takes all input, and names the board for screen readers.
+        let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), font: ui.Font.sized(8.0, MONO) })
+        v.text_box("hands", board_words(a), .Fixed { pt: l.width() }, .Fixed { pt: l.height() }, clear)
+        v.on_input { move e =>
+            let at = l.hit(e.x, e.y)
+            match e.kind {
+                .Down { clicks, .. } => if at is .Some(cell) { .Send(bloodbender.play.Msg.Down { cell, button: a.button, clicks }) } else { .Pass }
+                .Up { .. } => .Send(bloodbender.play.Msg.Up(at))
+                .Move => if at != a.hover { .Send(bloodbender.play.Msg.Hover(at)) } else { .Take }
+                .Leave => .Send(bloodbender.play.Msg.Hover(.None))
+                .Cancel => .Send(bloodbender.play.Msg.Cancel)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+// Around the board
+// ----------------
+
+priv fn button(mut v: ui.View<bloodbender.play.Msg>, key: str, label: str, w: f32, on: bool, move msg: bloodbender.play.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ink(if on { INK } else { PANEL }))
+        hover_bg: .Some(ink(if on { INK } else { LINE }))
+        pressed_bg: .Some(ink(if on { GREY } else { COVER_HOVER }))
+        border_w: 1.0
+        border: .Some(ink(LINE))
+        color: .Some(ink(if on { GROUND } else { INK }))
+        font: ui.Font.aligned(13.0, MONO, .Center)
+        text_align: .Some(.Center)
+    })
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 34.0 }, st, move msg)
+}
+
+/// A button that shows a sign and has a name for screen readers.
+priv fn sign_button(mut v: ui.View<bloodbender.play.Msg>, name: str, sign: str, w: f32, move msg: bloodbender.play.Msg) {
+    v.stack(name, fixed(w, 34.0)) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(ink(PANEL)), hover_bg: .Some(ink(LINE)), pressed_bg: .Some(ink(COVER_HOVER))
+            border_w: 1.0, border: .Some(ink(LINE)), color: .Some(ui.Color.clear())
+        })
+        v.button_box("press", name, .Fixed { pt: w }, .Fixed { pt: 34.0 }, st, move msg)
+        text(mut v, "sign", sign, w, 34.0, 13.0, MONO, INK, .Center)
+    }
+}
+
+/// A level, underlined by hand in red when chosen.
+priv fn tab(mut v: ui.View<bloodbender.play.Msg>, label: str, w: f32, on: bool, move msg: bloodbender.play.Msg) {
+    v.stack(label, fixed(w, 34.0)) { mut v =>
+        if on {
+            for i in 0..12u64 {
+                let step = (w - 12.0) / 12.0
+                paint(mut v, 6.0 + i.to_f32() * step, 28.0 + 1.6 * noise(7, i), step + 0.5, 2.0 + 1.5 * noise(8, i), RED)
+            }
+        }
+        let st = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            color: .Some(ink(if on { INK } else { GREY }))
+            hover_color: .Some(ink(INK))
+            font: ui.Font.aligned(13.0, MONO, .Center)
+            text_align: .Some(.Center)
+        })
+        v.button_box("go", label, .Fixed { pt: w }, .Fixed { pt: 34.0 }, st, move msg)
+    }
+}
+
+/// The name, bleeding a little.
+priv fn draw_title(mut v: ui.View<bloodbender.play.Msg>) {
+    let w: f32 = 300.0
+    v.stack("title", fixed(w, 84.0)) { mut v =>
+        // Each drip hangs from the foot of a letter.
+        for d in [(11.0f32, 5.0f32, 24.0f32), (41.0, 4.0, 11.0), (69.0, 3.0, 17.0), (116.0, 5.0, 30.0), (145.0, 4.0, 13.0),
+            (170.0, 3.0, 8.0), (206.0, 5.0, 21.0), (221.0, 4.0, 10.0), (250.0, 4.0, 27.0), (284.0, 5.0, 16.0)] {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.0, 45.0, d.1, 6.0 + d.2), fill: ink(RED), radius: d.1 / 2.0 })
+        }
+        text(mut v, "name", "BLOODBENDER", w, 70.0, 56.0, POSTER, RED, .Center)
+    }
+}
+
+/// Black on a ragged stamp, as on Blood's own pages: red for a loss, white for a win.
+priv fn stamp(mut v: ui.View<bloodbender.play.Msg>, s: str, rgb: u32) {
+    let w = 30.0 + 7.8 * s.len().to_f32()
+    v.stack("stamp", fixed(w, 26.0)) { mut v =>
+        for i in 0..6u64 {
+            let l = 4.0 * noise(11, i)
+            let r = 4.0 * noise(12, i)
+            paint(mut v, l, 1.0 + 4.0 * i.to_f32(), w - l - r, 4.5, rgb)
+        }
+        text(mut v, "say", s, w, 26.0, 13.0, STRONG, GROUND, .Center)
+    }
+}
+
+priv fn draw_note(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+    let w = bloodbender.play.PAGE_MIN
+    let (loud, quiet) = match a.note {
+        .Ready => ("", "open any cell. the first is always dry.")
+        .Quiet => ("", "")
+        .Thinking => ("", "looking for a dry cell you missed...")
+        .Assisted => ("", "nothing could be deduced. one opened for you.")
+        .Burst => ("you hit a drop", "it all came out. press new to clean up.")
+        .TooEarly => ("too early", "the white cell was provably dry.")
+        .Won => ("no blood spilled", match a.rank {
+            0 => "dry in ${a.secs} s."
+            1 => "dry in ${a.secs} s. your best time here."
+            n => "dry in ${a.secs} s. number $n of your best here."
+        })
+    }
+    v.col("note", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 52.0 }, align: .Center, gap: 2.0 }) { mut v =>
+        if loud != "" { stamp(mut v, loud, if a.note == bloodbender.play.Note.Won { INK } else { RED }) }
+        text(mut v, "more", quiet, w, 22.0, 13.0, MONO, GREY, .Center)
+    }
+}
+
+priv fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
+
+priv fn draw_stats(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+    let s = a.saved.setup
+    let r = a.saved.record(s)
+    let rate = if r.played == 0 { "-" } else { "${(100 * r.won + r.played / 2) / r.played}%" }
+    let now = if r.wins + r.losses == 0 { "-" } else if r.wins > 0 { plural(r.wins, "win", "wins") } else { plural(r.losses, "loss", "losses") }
+    let rows: Vec<(str, str)> = [
+        ("played", "${r.played}"), ("won", "${r.won}"), ("win rate", move rate), ("streak", move now),
+        ("longest winning streak", "${r.best_wins}"), ("longest losing streak", "${r.best_losses}"),
+    ]
+    for i in 0..bloodbender.play.KEEP_TIMES {
+        rows.push(("best time ${i + 1}", if i < r.times.len() { "${r.times[i]} s" } else { "-" }))
+    }
+    v.col("stats", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+        text(mut v, "of", "${s.w} by ${s.h}, ${s.drops} drops", 320.0, 34.0, 13.0, STRONG, INK, .Left)
+        for i in 0..rows.len() {
+            v.row_ix(i, fixed(320.0, 26.0)) { mut v =>
+                paint(mut v, 0.0, 0.0, 320.0, 1.0, LINE)
+                text(mut v, "k", rows[i].0, 220.0, 26.0, 13.0, MONO, GREY, .Left)
+                text(mut v, "v", rows[i].1, 100.0, 26.0, 13.0, MONO, INK, .Right)
+            }
+        }
+        text(mut v, "where", "kept in this browser. leaving a game loses it.", 320.0, 34.0, 12.0, MONO, DIM, .Left)
+        v.row("do", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 34.0 }, gap: 6.0 }) { mut v =>
+            button(mut v, "back", "back", 157.0, false, .Show(.Board))
+            button(mut v, "reset", "reset these", 157.0, false, .Reset)
+        }
+    }
+}
+
+priv fn draw_custom(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(ink(PANEL)), border_w: 1.0, border: .Some(ink(LINE)), color: .Some(ink(INK)), font: ui.Font.sized(13.0, MONO)
+    })
+    let spec = ui.FieldSpec { w: .Fixed { pt: 100.0 }, style: st }
+    v.col("custom", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("names", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 18.0 }, gap: 10.0 }) { mut v =>
+            text(mut v, "w", "width, 9-30", 100.0, 18.0, 12.0, MONO, GREY, .Left)
+            text(mut v, "h", "height, 9-25", 100.0, 18.0, 12.0, MONO, GREY, .Left)
+            text(mut v, "d", "drops, 10+", 100.0, 18.0, 12.0, MONO, GREY, .Left)
+        }
+        v.row("fields", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 34.0 }, gap: 10.0 }) { mut v =>
+            v.field("w", "width", a.custom[0], spec) { move s => bloodbender.play.Msg.Width(move s) }
+            v.field("h", "height", a.custom[1], spec) { move s => bloodbender.play.Msg.Height(move s) }
+            v.field("d", "drops", a.custom[2], spec) { move s => bloodbender.play.Msg.Drops(move s) }
+        }
+        v.row("do", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 34.0 }, gap: 10.0 }) { mut v =>
+            button(mut v, "play", "play", 155.0, true, .PlayCustom)
+            button(mut v, "back", "back", 155.0, false, .Show(.Board))
+        }
+    }
+}
+
+priv fn draw_bar(a: bloodbender.play.App, w: f32, mut v: ui.View<bloodbender.play.Msg>) {
+    v.row("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+        let side = (w - 90.0) / 2.0
+        v.stack("left", fixed(side, 44.0)) { mut v =>
+            drop(mut v, 10.0, 21.0, 22.0, a.dot, RED)
+            v.row("n", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: 44.0 } }) { mut v =>
+                v.spacer("pad", .Fixed { pt: 26.0 }, .Fixed { pt: 44.0 })
+                text(mut v, "left", "${a.left()}", side - 26.0, 44.0, 24.0, STRONG, INK, .Left)
+            }
+        }
+        button(mut v, "new", "new", 90.0, a.over(), .New)
+        text(mut v, "clock", "${a.clock()}", side, 44.0, 24.0, STRONG, INK, .Right)
+    }
+}
+
+priv fn draw_tools(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+    v.row("tools", ui.Box { w: .Fixed { pt: 326.0 }, h: .Fixed { pt: 34.0 }, gap: 4.0 }) { mut v =>
+        button(mut v, "assist", "assist", 72.0, false, .Assist)
+        button(mut v, "mode", "bandage", 76.0, a.bandage_mode, .ToggleMode)
+        button(mut v, "stats", "stats", 60.0, a.panel == bloodbender.play.Panel.Stats, .Show(.Stats))
+        sign_button(mut v, "turn the board", "↻", 34.0, .Rotate)
+        sign_button(mut v, "smaller cells", "-", 32.0, .Zoom(false))
+        sign_button(mut v, "bigger cells", "+", 32.0, .Zoom(true))
+    }
+}
+
+pub fn draw(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+    let l = a.layout()
+    let s = a.saved.setup
+    let custom = a.panel == bloodbender.play.Panel.Custom || a.saved.custom
+    let level = !custom
+    let (_, page) = a.page()
+    let ground = v.style(ui.Style { bg: .Some(ink(GROUND)) })
+    v.col("page", ui.Box { w: .Fill, h: .Fill, min_h: page, align: .Center, gap: 6.0, style: ground }) { mut v =>
+        v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
+        draw_title(mut v)
+        v.row("levels", ui.Box { w: .Fixed { pt: 326.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+            tab(mut v, "beginner", 80.0, level && s.w == 9, .Level(.Beginner))
+            tab(mut v, "intermediate", 104.0, level && s.w == 16, .Level(.Intermediate))
+            tab(mut v, "expert", 70.0, level && s.w == 30, .Level(.Expert))
+            tab(mut v, "custom", 72.0, custom, .Show(.Custom))
+        }
+        match a.panel {
+            .Stats => draw_stats(a, mut v)
+            .Custom => draw_custom(a, mut v)
+            .Board => {
+                let w = std.f32.max(l.width(), 326.0)
+                draw_bar(a, w, mut v)
+                // An odd width would centre the board on half a point and blur it.
+                let even = l.width() + l.width() % 2.0
+                v.col("room", fixed(even, l.height() + 36.0)) { mut v =>
+                    draw_board(a, l, mut v)
+                    v.col("drips", fixed(even, 36.0)) { mut v =>
+                        if source(a) is .Some(from) { draw_drips(l, from, a.bleeding(), a.game_no, mut v) }
+                    }
+                }
+                draw_note(a, mut v)
+                draw_tools(a, l, mut v)
+            }
+        }
+    }
+    let none = ui.Mods {}
+    v.key(.Space, none, .Key(0x20))
+    for k in [0x68u32, 0x6a, 0x6b, 0x6c, 0x66, 0x63] { v.key(.Char { ch: k }, none, .Key(k)) }
+    v.key(.Char { ch: 0x61 }, none, .Assist)
+    v.key(.Char { ch: 0x6e }, none, .New)
+    v.key(.Char { ch: 0x62 }, none, .ToggleMode)
+}

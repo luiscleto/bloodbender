@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bloodbender</title>
+<meta name="description" content="Minesweeper with a no-guess assist and drops of blood for mines, written in Blood, interface included.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" href="icon.svg">
+<meta property="og:title" content="bloodbender">
+<meta property="og:description" content="Minesweeper with a no-guess assist and drops of blood for mines, written in Blood.">
+<meta property="og:image" content="https://cleto.dev/bloodbender/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  @font-face { font-family: OpenMono; font-weight: 400; src: url(fonts/OpenMono-Regular.woff2) format("woff2"); }
+  @font-face { font-family: OpenMono; font-weight: 700; src: url(fonts/OpenMono-Bold.woff2) format("woff2"); }
+  @font-face { font-family: Anton; src: url(fonts/Anton-Regular.ttf) format("truetype"); }
+  html, body { margin: 0; background: #0a0a0a; color: #a2a2a2; }
+  body { font: 13px/1.55 OpenMono, ui-monospace, Menlo, monospace; }
+  /* Blood draws the whole surface. boot.js gives it the size it asks for. */
+  #surface {
+    position: relative; width: 100%; height: 620px; margin: 0 auto; outline: none; overflow: hidden;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  /* Blood's host lays real controls over the picture, for keyboards and screen readers. */
+  #surface canvas, #access, #access-overlay, :is(#access, #access-overlay) button {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
+  :is(#access, #access-overlay) button { background: none; padding: 0; border: 0; color: #f2f2f2; }
+  #access input { font: 13px OpenMono, monospace !important; }
+  :is(#access, #access-overlay) :is(button, input):focus-visible { outline: 2px solid #f2f2f2; outline-offset: 2px; }
+  :is(#access, #access-overlay).pointer-focus button:focus { outline: none; }
+  #error { color: #0a0a0a; background: #dc1f3a; padding: 8px 12px; margin: 12px auto; max-width: 40em; }
+  footer { max-width: 44em; margin: 0 auto; padding: 20px 16px 48px; }
+  footer h2 { font-size: 13px; color: #f2f2f2; margin: 18px 0 4px; }
+  footer p, footer ul { margin: 0; }
+  footer ul { padding-left: 1.4em; }
+  footer a { color: #f2f2f2; text-decoration-color: #dc1f3a; text-underline-offset: 3px; }
+  kbd { font: inherit; color: #f2f2f2; background: #1c1c1c; padding: 0 5px; }
+</style>
+</head>
+<body>
+<main id="surface" aria-label="bloodbender">
+  <canvas id="back"></canvas>
+  <canvas id="labels"></canvas>
+  <div id="access"></div>
+</main>
+<p id="error" role="alert" hidden></p>
+<footer>
+  <h2>how to play</h2>
+  <ul>
+    <li>Some cells hold a drop of blood. Open all the others. A number counts the drops around it.</li>
+    <li>Open: click or tap. Bandage a drop: right-click or long-press, or turn on bandage mode.</li>
+    <li>Open around a number whose drops are all bandaged: double-click, double-tap or middle-click it.</li>
+    <li>Keys: <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> move, <kbd>space</kbd> opens, <kbd>f</kbd> bandages,
+      <kbd>c</kbd> opens around, <kbd>a</kbd> assist, <kbd>b</kbd> bandage mode, <kbd>n</kbd> new.</li>
+  </ul>
+  <h2>the assist</h2>
+  <p>Press it when you are stuck. If no hidden cell is provably dry from what you can see (the numbers and the drop
+    count), it opens a dry one for you, so no game ever needs a guess. If one <em>could</em> be deduced, you lose, and
+    that cell turns white. Bandages don't count as knowledge.</p>
+  <h2>made of blood</h2>
+  <p>The rules, the solver and everything drawn above are <a href="https://github.com/anomalyco/blood">Blood</a>,
+    compiled to WebAssembly. <a href="https://github.com/luiscleto/bloodbender">The source is on GitHub.</a>
+    It bleeds after <a href="https://cleto.dev/minebender/">minebender</a>, the same game in Bend.
+    A fan project, not affiliated with Anomaly.</p>
+</footer>
+<script type="module" src="boot.js"></script>
+</body>
+</html>
