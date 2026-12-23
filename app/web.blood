@@ -1,25 +1,25 @@
 /// What the browser calls. The `*_surface` exports are the contract of Blood's own web host
-/// (adapted from `tools/ui-preview/frame.blood` in the Blood repository, MIT); the `bb_*` ones are ours.
-namespace bloodbender.app
+/// (adapted from `tools/ui-preview/frame.blood` in the Blood repository, MIT); the `bs_*` ones are ours.
+namespace bloodsweeper.app
 
 /// Hands a message to the game and its timers to the browser.
 priv fn on(
-    mut a: bloodbender.play.App, move msg: bloodbender.play.Msg, move cmds: ui.Cmds<bloodbender.play.Msg>,
-) -> ui.Cmds<bloodbender.play.Msg> {
-    for later in bloodbender.play.on(mut a, move msg) { cmds.after(std.time.nanos(later.ns), later.msg.clone()) }
+    mut a: bloodsweeper.play.App, move msg: bloodsweeper.play.Msg, move cmds: ui.Cmds<bloodsweeper.play.Msg>,
+) -> ui.Cmds<bloodsweeper.play.Msg> {
+    for later in bloodsweeper.play.on(mut a, move msg) { cmds.after(std.time.nanos(later.ns), later.msg.clone()) }
     cmds
 }
 
 struct State {
-    model: bloodbender.play.App
-    surface: ui.web.Surface<bloodbender.play.Msg>
+    model: bloodsweeper.play.App
+    surface: ui.web.Surface<bloodsweeper.play.Msg>
 }
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
-        model: bloodbender.play.App { reduced }
-        surface: ui.web.Surface.open<bloodbender.play.Msg>(width, height, reduced)
+        model: bloodsweeper.play.App { reduced }
+        surface: ui.web.Surface.open<bloodsweeper.play.Msg>(width, height, reduced)
     })
 }
 
@@ -40,16 +40,16 @@ pub fn step_surface(
 }
 
 /// Random bits for the next boards. The game has no randomness of its own.
-@export("bb_seed")
-pub fn bb_seed(handle: u64, seed: u64) {
+@export("bs_seed")
+pub fn bs_seed(handle: u64, seed: u64) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.seed = seed
 }
 
 /// The size of the screen, which can be smaller than the page, and its pixels per point.
-@export("bb_screen")
-pub fn bb_screen(handle: u64, width: f32, height: f32, density: f32) {
+@export("bs_screen")
+pub fn bs_screen(handle: u64, width: f32, height: f32, density: f32) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.vw = width
@@ -59,8 +59,8 @@ pub fn bb_screen(handle: u64, width: f32, height: f32, density: f32) {
 
 /// The pointer about to go down: its button (0 left, 1 middle, 2 right, as browsers count) and
 /// whether it is a finger. `ui.web.Surface` drops the button in 0.0.19, so it comes this way.
-@export("bb_pointer")
-pub fn bb_pointer(handle: u64, button: u32, touch: bool) {
+@export("bs_pointer")
+pub fn bs_pointer(handle: u64, button: u32, touch: bool) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.button = match button { 1 => .Middle, 2 => .Right, _ => .Left }
@@ -68,8 +68,8 @@ pub fn bb_pointer(handle: u64, button: u32, touch: bool) {
 }
 
 /// The width (`axis` 0) or height (1) the page needs.
-@export("bb_page")
-pub fn bb_page(handle: u64, axis: u32) -> f32 {
+@export("bs_page")
+pub fn bs_page(handle: u64, axis: u32) -> f32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let (w, h) = s.model.page()
@@ -77,16 +77,16 @@ pub fn bb_page(handle: u64, axis: u32) -> f32 {
 }
 
 /// Goes up whenever there is something new to save.
-@export("bb_rev")
-pub fn bb_rev(handle: u64) -> u64 {
+@export("bs_rev")
+pub fn bs_rev(handle: u64) -> u64 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.rev
 }
 
 /// Writes the saved text and returns its length, or writes nothing when `out` is too short.
-@export("bb_save")
-pub fn bb_save(handle: u64, mut out: [u8]) -> u32 {
+@export("bs_save")
+pub fn bs_save(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = s.model.saved.encode()
@@ -94,8 +94,8 @@ pub fn bb_save(handle: u64, mut out: [u8]) -> u32 {
     text.len().to_u32()
 }
 
-@export("bb_load")
-pub fn bb_load(handle: u64, data: [u8]) {
+@export("bs_load")
+pub fn bs_load(handle: u64, data: [u8]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.load(data)

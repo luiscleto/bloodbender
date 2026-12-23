@@ -1,13 +1,13 @@
 /// The interface, drawn by Blood's `ui` and compiled to WebAssembly.
 Package {
-    name: "bloodbender.app"
+    name: "bloodsweeper.app"
     version: "0.1.0"
     caps: []
     deps: [
-        Dep { name: "bloodbender", source: .Path { path: "../game" } }
-        Dep { name: "bloodbender.play", source: .Path { path: "../play" } }
+        Dep { name: "bloodsweeper", source: .Path { path: "../game" } }
+        Dep { name: "bloodsweeper.play", source: .Path { path: "../play" } }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.web", source: .Blood }
     ]
-    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "bb_*"] }
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "bs_*"] }
 }

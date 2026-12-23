@@ -1,10 +1,10 @@
 /// Statistics per board, as in Windows 7: the five best times, games played and won, and streaks.
 /// The browser only stores the text that `Saved.encode` writes.
-namespace bloodbender.play
+namespace bloodsweeper.play
 
 @derive(Eq, Show)
 pub struct Record {
-    pub setup: bloodbender.Setup
+    pub setup: bloodsweeper.Setup
     pub played: u64 = 0
     pub won: u64 = 0
     /// The current streak: at most one of the two is above 0.
@@ -19,25 +19,25 @@ pub struct Record {
 /// Everything kept between visits.
 @derive(Eq, Show)
 pub struct Saved {
-    pub setup: bloodbender.Setup = bloodbender.Setup { w: 9, h: 9, drops: 10 }
+    pub setup: bloodsweeper.Setup = bloodsweeper.Setup { w: 9, h: 9, drops: 10 }
     pub custom: bool = false
     /// Cell size in points, 0 for automatic.
     pub cell: u64 = 0
     /// A game was under way. If the page closes now, it counts as a loss.
-    pub pending: Option<bloodbender.Setup> = .None
+    pub pending: Option<bloodsweeper.Setup> = .None
     pub records: Vec<Record> = []
 }
 
 pub const KEEP_TIMES: u64 = 5
 priv const FORMAT: u64 = 1
 
-pub fn Saved.record(s: Saved, setup: bloodbender.Setup) -> Record {
+pub fn Saved.record(s: Saved, setup: bloodsweeper.Setup) -> Record {
     for r in s.records { if r.setup == setup { return r.clone() } }
     Record { setup }
 }
 
 /// Counts a finished game. Returns the rank of its time, 1 to 5, or 0 when it is not a best time.
-pub fn Saved.finish(mut s: Saved, setup: bloodbender.Setup, won: bool, secs: u64) -> u64 {
+pub fn Saved.finish(mut s: Saved, setup: bloodsweeper.Setup, won: bool, secs: u64) -> u64 {
     let r = s.record(setup)
     let rank: u64 = 0
     r.played += 1
@@ -75,7 +75,7 @@ pub fn Saved.put(mut s: Saved, move r: Record) {
 /// Every number in order, separated by spaces.
 pub fn Saved.encode(s: Saved) -> str {
     let n: Vec<u64> = [FORMAT, s.setup.w, s.setup.h, s.setup.drops, if s.custom { 1 } else { 0 }, s.cell]
-    let p = s.pending ?? bloodbender.Setup { w: 0, h: 0, drops: 0 }
+    let p = s.pending ?? bloodsweeper.Setup { w: 0, h: 0, drops: 0 }
     for x in [p.w, p.h, p.drops, s.records.len()] { n.push(x) }
     for r in s.records {
         for x in [r.setup.w, r.setup.h, r.setup.drops, r.played, r.won, r.wins, r.losses, r.best_wins, r.best_losses, r.times.len()] {
@@ -96,16 +96,16 @@ priv fn Numbers.next(mut n: Numbers) -> Option<u64> {
     .Some(n.all[n.at - 1])
 }
 
-priv fn Numbers.setup(mut n: Numbers) -> Option<bloodbender.Setup> {
+priv fn Numbers.setup(mut n: Numbers) -> Option<bloodsweeper.Setup> {
     let .Some(w) = n.next() else { return .None }
     let .Some(h) = n.next() else { return .None }
     let .Some(drops) = n.next() else { return .None }
-    .Some(bloodbender.Setup { w, h, drops })
+    .Some(bloodsweeper.Setup { w, h, drops })
 }
 
 /// A board the game can offer. Saved text may have been edited by hand.
-priv fn playable(s: bloodbender.Setup) -> bool {
-    bloodbender.Level.Custom { w: s.w, h: s.h, drops: s.drops }.setup() == s
+priv fn playable(s: bloodsweeper.Setup) -> bool {
+    bloodsweeper.Level.Custom { w: s.w, h: s.h, drops: s.drops }.setup() == s
 }
 
 /// Reads what `encode` wrote. `.None` for anything else.

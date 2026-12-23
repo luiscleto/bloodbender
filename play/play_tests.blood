@@ -1,5 +1,5 @@
 /// The app, driven the way the page drives it: messages in, timers back.
-namespace bloodbender.play
+namespace bloodsweeper.play
 
 /// A timer that has not gone off yet.
 priv struct Due { at: u64, msg: Msg }
@@ -35,15 +35,15 @@ priv fn Rig.press(mut r: Rig, cell: u64, button: Button, clicks: u32) {
 }
 
 /// The game under way, or a fresh one that fails whatever is asserted next.
-priv fn Rig.game(r: Rig) -> bloodbender.Game {
-    if r.app.game is .Some(g) { g.clone() } else { bloodbender.Game.start(r.app.saved.setup, 0, 0) }
+priv fn Rig.game(r: Rig) -> bloodsweeper.Game {
+    if r.app.game is .Some(g) { g.clone() } else { bloodsweeper.Game.start(r.app.saved.setup, 0, 0) }
 }
 
 /// A cell that is hidden and holds a drop, or not.
 priv fn Rig.hidden(r: Rig, wet: bool) -> u64 {
     let g = r.game()
     for i in 0..r.app.saved.setup.cells() {
-        if g.seen(i) != bloodbender.Seen.Hidden { continue }
+        if g.seen(i) != bloodsweeper.Seen.Hidden { continue }
         let try_it = g.clone()
         try_it.open(i)
         if (try_it.status is .Lost(_)) == wet { return i }
@@ -55,7 +55,7 @@ test "a click opens the cell under it" {
     let r = Rig.open(960.0, 800.0)
     r.press(40, .Left, 1)
     assert r.app.game is .Some(_)
-    assert r.app.tile(40) == bloodbender.Tile.Number(0)
+    assert r.app.tile(40) == bloodsweeper.Tile.Number(0)
 }
 
 test "a tap on a turned board finds the cell drawn there" {
@@ -76,10 +76,10 @@ test "a right click bandages, but not before the game starts" {
     r.press(40, .Left, 1)
     let cell = r.hidden(true)
     r.press(cell, .Right, 1)
-    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    assert r.app.tile(cell) == bloodsweeper.Tile.Bandaged
     assert r.app.left() == 9
     r.press(cell, .Left, 1)
-    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    assert r.app.tile(cell) == bloodsweeper.Tile.Bandaged
 }
 
 test "a long press with a finger bandages, and letting go opens nothing" {
@@ -89,9 +89,9 @@ test "a long press with a finger bandages, and letting go opens nothing" {
     r.app.touch = true
     r.send(.Down { cell, button: .Left, clicks: 1 })
     r.wait(500)
-    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    assert r.app.tile(cell) == bloodsweeper.Tile.Bandaged
     r.send(.Up(.Some(cell)))
-    assert r.app.tile(cell) == bloodbender.Tile.Bandaged
+    assert r.app.tile(cell) == bloodsweeper.Tile.Bandaged
 }
 
 test "a double click on a finished number opens the rest around it" {
@@ -110,7 +110,7 @@ test "a double click on a finished number opens the rest around it" {
             let dry: Vec<u64> = []
             for k in 0..near.n {
                 let q = near.at[k]
-                if g.seen(q) != bloodbender.Seen.Hidden { continue }
+                if g.seen(q) != bloodsweeper.Seen.Hidden { continue }
                 let probe = g.clone()
                 probe.open(q)
                 if probe.status is .Lost(_) { wet.push(q) } else { dry.push(q) }
@@ -118,7 +118,7 @@ test "a double click on a finished number opens the rest around it" {
             if wet.len() == 0 || dry.len() == 0 { continue }
             for q in wet { r.press(q, .Right, 1) }
             r.press(c, .Left, 1)
-            assert r.app.tile(dry[0]) == bloodbender.Tile.Covered
+            assert r.app.tile(dry[0]) == bloodsweeper.Tile.Covered
             r.press(c, .Left, 2)
             for q in dry { assert r.app.tile(q) is .Number(_) }
             opened += 1
@@ -134,7 +134,7 @@ test "a burst drop floods the board, then the page rests" {
     r.wait(1500)
     let cell = r.hidden(true)
     r.press(cell, .Left, 1)
-    assert r.app.status() == bloodbender.Status.Lost(bloodbender.Loss.Burst(cell))
+    assert r.app.status() == bloodsweeper.Status.Lost(bloodsweeper.Loss.Burst(cell))
     assert r.app.note == Note.Burst && r.app.secs == 2
     assert r.due.len() > 0
     r.wait(4000)
@@ -147,12 +147,12 @@ test "the assist opens a dry cell when stuck and loses when it comes too early" 
     let r = Rig.open(960.0, 800.0)
     r.press(40, .Left, 1)
     let g = r.game()
-    let safe = bloodbender.find_safe(g.knowledge())
+    let safe = bloodsweeper.find_safe(g.knowledge())
     r.send(.Assist)
     assert r.app.note == Note.Thinking
     r.send(.Think(r.app.game_no))
     match safe {
-        .Some(c) => assert r.app.tile(c) == bloodbender.Tile.Hint
+        .Some(c) => assert r.app.tile(c) == bloodsweeper.Tile.Hint
         .None => assert !(r.app.status() is .Lost(_))
     }
 }
@@ -162,8 +162,8 @@ test "playing the solver's cells through the page wins and is recorded" {
     r.press(40, .Left, 1)
     for _ in 0..81u64 {
         let g = r.game()
-        if g.status != bloodbender.Status.Playing { break }
-        match bloodbender.find_safe(g.knowledge()) {
+        if g.status != bloodsweeper.Status.Playing { break }
+        match bloodsweeper.find_safe(g.knowledge()) {
             .Some(c) => r.press(c, .Left, 1)
             .None => {
                 r.send(.Assist)
@@ -172,7 +172,7 @@ test "playing the solver's cells through the page wins and is recorded" {
         }
         r.wait(500)
     }
-    assert r.app.status() == bloodbender.Status.Won
+    assert r.app.status() == bloodsweeper.Status.Won
     assert r.app.rank == 1 && r.app.left() == 0
     assert r.app.saved.record(r.app.saved.setup).times.len() == 1
 }
@@ -185,7 +185,7 @@ test "keys walk the board and open cells" {
     r.send(.Key(0x6a))
     assert r.app.cursor == Option.Some(50)
     r.send(.Key(0x20))
-    assert r.app.tile(50) == bloodbender.Tile.Number(0)
+    assert r.app.tile(50) == bloodsweeper.Tile.Number(0)
 }
 
 test "leaving a game loses it, even by closing the page" {
@@ -203,7 +203,7 @@ test "leaving a game loses it, even by closing the page" {
 test "every cell is drawn once, turned or not" {
     for turned in [false, true] {
         let a = App { turned: .Some(turned) }
-        a.saved.setup = bloodbender.Level.Expert.setup()
+        a.saved.setup = bloodsweeper.Level.Expert.setup()
         let l = a.layout()
         let seen = [false for _ in 0..480u64]
         for y in 0..l.rows {
@@ -228,9 +228,9 @@ test "best times are kept in order, five at most" {
 }
 
 test "what is saved comes back, and junk is refused" {
-    let s = Saved { cell: 24, custom: true, pending: .Some(bloodbender.Level.Expert.setup()) }
-    let _ = s.finish(bloodbender.Level.Expert.setup(), true, 321)
-    s.pending = .Some(bloodbender.Level.Beginner.setup())
+    let s = Saved { cell: 24, custom: true, pending: .Some(bloodsweeper.Level.Expert.setup()) }
+    let _ = s.finish(bloodsweeper.Level.Expert.setup(), true, 321)
+    s.pending = .Some(bloodsweeper.Level.Beginner.setup())
     let text = s.encode()
     assert Saved.decode(raw(text)) == Option.Some(s)
     verify.property(seed: 9, trials: 500) { mut t =>

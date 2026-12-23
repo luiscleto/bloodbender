@@ -1,7 +1,7 @@
 /// The rules and the solver. `caps: []` means the compiler refuses any file, clock, network or
 /// randomness here: a game is a function of its seed and its moves.
 Package {
-    name: "bloodbender"
+    name: "bloodsweeper"
     version: "0.1.0"
     caps: []
     test_deps: [Dep { name: "verify", source: .Blood }]

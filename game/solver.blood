@@ -5,7 +5,7 @@
 /// A layout found for one cell also clears every other cell it wets, which saves most searches.
 /// Deciding this is NP-complete in general, so the search order does the work: the cells linked to
 /// the question through numbers come first, nearest first, and a contradiction shows up early.
-namespace bloodbender
+namespace bloodsweeper
 
 @derive(Copy, Eq)
 priv enum Guess { Unset, Dry, Wet }

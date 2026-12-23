@@ -1,6 +1,6 @@
 /// The app around the game: input, clock and levels. It draws nothing and waits for nothing: what
 /// it wants to hear later, it returns as `Later`.
-namespace bloodbender.play
+namespace bloodsweeper.play
 
 pub const CELL_MIN: u64 = 16
 pub const CELL_MAX: u64 = 48
@@ -40,7 +40,7 @@ pub enum Msg {
     Assist
     Think(u64)
     New
-    Level(bloodbender.Level)
+    Level(bloodsweeper.Level)
     Show(Panel)
     ToggleMode
     Rotate
@@ -69,7 +69,7 @@ pub struct App {
     /// Goes up whenever `saved` changes.
     pub rev: u64 = 0
     /// `.None` until the first click, which places the drops.
-    pub game: Option<bloodbender.Game> = .None
+    pub game: Option<bloodsweeper.Game> = .None
     pub game_no: u64 = 0
     pub started: u64 = 0
     pub ended: u64 = 0
@@ -89,15 +89,15 @@ pub struct App {
     pub custom: [str; 3] = ["30", "20", "120"]
 }
 
-pub fn App.status(a: App) -> bloodbender.Status {
+pub fn App.status(a: App) -> bloodsweeper.Status {
     if a.game is .Some(g) { g.status } else { .Playing }
 }
 
-pub fn App.over(a: App) -> bool { a.status() != bloodbender.Status.Playing }
+pub fn App.over(a: App) -> bool { a.status() != bloodsweeper.Status.Playing }
 
 pub fn App.playing(a: App) -> bool { a.game is .Some(_) && !a.over() }
 
-pub fn App.tile(a: App, cell: u64) -> bloodbender.Tile {
+pub fn App.tile(a: App, cell: u64) -> bloodsweeper.Tile {
     if a.game is .Some(g) { g.tile(cell) } else { .Covered }
 }
 
@@ -110,7 +110,7 @@ pub fn App.clock(a: App) -> u64 {
 
 /// Drops minus bandages. Below zero with too many bandages.
 pub fn App.left(a: App) -> i64 {
-    if a.status() == bloodbender.Status.Won { return 0 }
+    if a.status() == bloodsweeper.Status.Won { return 0 }
     let flags = if a.game is .Some(g) { g.flags() } else { 0 }
     a.saved.setup.drops.to_i64() - flags.to_i64()
 }
@@ -143,12 +143,12 @@ priv fn App.schedule(mut a: App, mut later: Vec<Later>) {
 // -------
 
 /// Plays one action, and notices the end of the game.
-priv fn App.act(mut a: App, action: bloodbender.Action) {
+priv fn App.act(mut a: App, action: bloodsweeper.Action) {
     if a.over() || a.note == Note.Thinking { return }
     if a.game is .None {
         // The first click must open something: there is nothing else to act on yet.
         let .Reveal(cell) = action else { return }
-        a.game = .Some(bloodbender.Game.start(a.saved.setup, cell, a.seed))
+        a.game = .Some(bloodsweeper.Game.start(a.saved.setup, cell, a.seed))
         a.seed = std.rand.splitmix_mix(a.seed)
         a.started = a.now
         a.saved.pending = .Some(a.saved.setup)
@@ -163,11 +163,11 @@ priv fn App.act(mut a: App, action: bloodbender.Action) {
 
 priv fn App.settle(mut a: App) {
     let status = a.status()
-    if status == bloodbender.Status.Playing { return }
+    if status == bloodsweeper.Status.Playing { return }
     a.ended = a.now
     a.secs = std.num.min(999, 1 + a.now.saturating_sub(a.started) / (1000 * MS))
     a.press = .None
-    a.rank = a.saved.finish(a.saved.setup, status == bloodbender.Status.Won, a.secs)
+    a.rank = a.saved.finish(a.saved.setup, status == bloodsweeper.Status.Won, a.secs)
     a.rev += 1
     a.note = match status {
         .Won => .Won
@@ -189,7 +189,7 @@ priv fn App.fresh(mut a: App) {
     a.panel = .Board
 }
 
-priv fn App.choose(mut a: App, setup: bloodbender.Setup, custom: bool) {
+priv fn App.choose(mut a: App, setup: bloodsweeper.Setup, custom: bool) {
     a.fresh()
     a.saved.setup = setup
     a.saved.custom = custom
@@ -291,7 +291,7 @@ pub fn on(mut a: App, move msg: Msg) -> Vec<Later> {
         .Height(s) => a.custom[1] = move s
         .Drops(s) => a.custom[2] = move s
         .PlayCustom => {
-            let l = bloodbender.Level.Custom {
+            let l = bloodsweeper.Level.Custom {
                 w: number(a.custom[0], 30), h: number(a.custom[1], 20), drops: number(a.custom[2], 120)
             }
             let s = l.setup()
@@ -319,7 +319,7 @@ pub fn App.load(mut a: App, text: [u8]) {
 /// How the board is drawn. `turned` is a quarter turn clockwise; the game never knows.
 @derive(Copy, Eq, Show)
 pub struct Layout {
-    pub setup: bloodbender.Setup
+    pub setup: bloodsweeper.Setup
     pub turned: bool
     pub cols: u64
     pub rows: u64

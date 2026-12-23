@@ -1,4 +1,4 @@
-# bloodbender
+# bloodsweeper
 
 ![Demo: a Beginner board gets stuck, the assist opens a dry cell, then a drop bursts and floods the board](docs/demo.gif)
 
@@ -6,7 +6,7 @@
 guess. Then somebody clicks a drop.*
 
 Minesweeper with a no-guess assist, written in [Blood](https://github.com/anomalyco/blood), interface
-included. **Play: https://cleto.dev/bloodbender/**
+included. **Play: https://cleto.dev/bloodsweeper/**
 
 It is the sequel to [minebender](https://github.com/luiscleto/minebender), the same game in Bend 2.
 Mines are drops of blood and flags are bandages. Red always means blood: nothing safe is drawn in it.

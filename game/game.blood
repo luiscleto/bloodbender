@@ -1,6 +1,6 @@
 /// The rules. No clock, no randomness service, no screen: `step` is the whole game, and
 /// `src/laws_tests.blood` says what it must do.
-namespace bloodbender
+namespace bloodsweeper
 
 /// A board size and its number of drops.
 @derive(Copy, Eq, Hash, Show)

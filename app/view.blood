@@ -1,5 +1,5 @@
 /// Everything on screen. Red means blood: nothing that is safe is ever drawn in it.
-namespace bloodbender.app
+namespace bloodsweeper.app
 
 const GROUND: u32 = 0x0a0a0a
 const PANEL: u32 = 0x141414
@@ -44,11 +44,11 @@ priv fn dither(x: u64, y: u64) -> f32 {
 
 priv fn fixed(w: f32, h: f32) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } } }
 
-priv fn paint(mut v: ui.View<bloodbender.play.Msg>, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
+priv fn paint(mut v: ui.View<bloodsweeper.play.Msg>, x: f32, y: f32, w: f32, h: f32, rgb: u32) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink(rgb) })
 }
 
-priv fn text(mut v: ui.View<bloodbender.play.Msg>, key: str, s: str, w: f32, h: f32, size: f32, face: u8, rgb: u32, align: ui.TextAlign) {
+priv fn text(mut v: ui.View<bloodsweeper.play.Msg>, key: str, s: str, w: f32, h: f32, size: f32, face: u8, rgb: u32, align: ui.TextAlign) {
     let st = v.style(ui.Style {
         color: .Some(ink(rgb)), font: ui.Font.aligned(size, face, align), text_align: .Some(align)
     })
@@ -61,7 +61,7 @@ priv fn text(mut v: ui.View<bloodbender.play.Msg>, key: str, s: str, w: f32, h: 
 // screen pixel (`dot` points) high.
 
 /// Fills a convex outline.
-priv fn fill(mut v: ui.View<bloodbender.play.Msg>, outline: [ui.canvas.Pt], dot: f32, rgb: u32) {
+priv fn fill(mut v: ui.View<bloodsweeper.play.Msg>, outline: [ui.canvas.Pt], dot: f32, rgb: u32) {
     let top: f32 = outline[0].y
     let bottom: f32 = top
     for p in outline {
@@ -88,7 +88,7 @@ priv fn fill(mut v: ui.View<bloodbender.play.Msg>, outline: [ui.canvas.Pt], dot:
 }
 
 /// A drop, in the proportions of Blood's own, `size` tall and centred on `(cx, cy)`.
-priv fn drop(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, rgb: u32) {
+priv fn drop(mut v: ui.View<bloodsweeper.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, rgb: u32) {
     let r = 0.351 * size
     let outline: Vec<ui.canvas.Pt> = [ui.canvas.Pt.new(cx, cy - 0.5 * size)]
     // The round part runs from 30 degrees above the right side to 30 above the left.
@@ -115,7 +115,7 @@ priv fn strip(cx: f32, cy: f32, w: f32, h: f32, cut: f32) -> Vec<ui.canvas.Pt> {
 }
 
 /// A sticking plaster. A wrong one is grey and struck through.
-priv fn bandage(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, wrong: bool) {
+priv fn bandage(mut v: ui.View<bloodsweeper.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, wrong: bool) {
     let h = size * 0.38
     let pad = if wrong { 0x9a9a9a } else { PAD }
     fill(mut v, strip(cx, cy, size * 1.08, h, h * 0.3), dot, if wrong { 0x5c5c5c } else { SKIN })
@@ -134,7 +134,7 @@ priv fn bandage(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f3
 }
 
 /// The drop that burst: a pool, spikes thrown out of it, and a few beads further out.
-priv fn splat(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, seed: u64) {
+priv fn splat(mut v: ui.View<bloodsweeper.play.Msg>, cx: f32, cy: f32, size: f32, dot: f32, seed: u64) {
     let pool = [ui.canvas.Pt.new(
         cx + 0.25 * size * std.f32.cos(0.5236 * i.to_f32()), cy + 0.25 * size * std.f32.sin(0.5236 * i.to_f32()),
     ) for i in 0..12u64]
@@ -157,7 +157,7 @@ priv fn splat(mut v: ui.View<bloodbender.play.Msg>, cx: f32, cy: f32, size: f32,
 // ---------
 
 /// Where the blood comes from: the drop that burst, or the cell that was safe.
-priv fn source(a: bloodbender.play.App) -> Option<u64> {
+priv fn source(a: bloodsweeper.play.App) -> Option<u64> {
     match a.status() {
         .Lost(.Burst(c)) => .Some(c)
         .Lost(.TooEarly(c)) => .Some(c)
@@ -166,20 +166,20 @@ priv fn source(a: bloodbender.play.App) -> Option<u64> {
 }
 
 /// How far a cell is from the source, in cells.
-priv fn reach(l: bloodbender.play.Layout, from: u64, cell: u64) -> f32 {
+priv fn reach(l: bloodsweeper.play.Layout, from: u64, cell: u64) -> f32 {
     let (ax, ay) = l.spot(from)
     let (bx, by) = l.spot(cell)
     std.f32.hypot(ax.to_f32() - bx.to_f32(), ay.to_f32() - by.to_f32())
 }
 
 /// How bloody a cell is, from 0 to 1, when the blood has run for `t` seconds.
-priv fn soaked(l: bloodbender.play.Layout, from: u64, cell: u64, t: f32) -> f32 {
+priv fn soaked(l: bloodsweeper.play.Layout, from: u64, cell: u64, t: f32) -> f32 {
     let far = reach(l, from, cell)
     let come = std.f32.clamp((t - far * FLOW) / 0.4, 0.0, 1.0)
     come * std.f32.clamp(0.9 - 0.05 * far, 0.3, 0.9)
 }
 
-priv fn draw_tiles(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_tiles(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, mut v: ui.View<bloodsweeper.play.Msg>) {
     let gap: f32 = 1.0
     let c = l.cell
     paint(mut v, 0.0, 0.0, l.width(), l.height(), GROUND)
@@ -206,7 +206,7 @@ priv fn draw_tiles(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: u
 }
 
 /// The blood, in dithered blocks, joined along each row to keep the count down.
-priv fn draw_blood(a: bloodbender.play.App, l: bloodbender.play.Layout, from: u64, t: f32, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_blood(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, from: u64, t: f32, mut v: ui.View<bloodsweeper.play.Msg>) {
     let b = l.cell / GRAIN.to_f32()
     for y in 0..l.rows {
         for gy in 0..GRAIN {
@@ -239,7 +239,7 @@ priv fn draw_blood(a: bloodbender.play.App, l: bloodbender.play.Layout, from: u6
 }
 
 /// Runs of blood under the board, once it has reached the bottom row.
-priv fn draw_drips(l: bloodbender.play.Layout, from: u64, t: f32, seed: u64, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_drips(l: bloodsweeper.play.Layout, from: u64, t: f32, seed: u64, mut v: ui.View<bloodsweeper.play.Msg>) {
     let b = l.cell / GRAIN.to_f32()
     for x in 0..l.cols * GRAIN {
         if noise(seed, x) > 0.3 { continue }
@@ -253,7 +253,7 @@ priv fn draw_drips(l: bloodbender.play.Layout, from: u64, t: f32, seed: u64, mut
     }
 }
 
-priv fn draw_marks(a: bloodbender.play.App, l: bloodbender.play.Layout, t: f32, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_marks(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, t: f32, mut v: ui.View<bloodsweeper.play.Msg>) {
     for cell in 0..l.setup.cells() {
         let (x, y) = l.spot(cell)
         let cx = (x.to_f32() + 0.5) * l.cell - 0.5
@@ -270,7 +270,7 @@ priv fn draw_marks(a: bloodbender.play.App, l: bloodbender.play.Layout, t: f32, 
     }
 }
 
-priv fn draw_numbers(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_numbers(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, mut v: ui.View<bloodsweeper.play.Msg>) {
     let styles = [v.style(ui.Style {
         color: .Some(ink(number_ink(n)))
         font: ui.Font.aligned(l.cell * 0.62, STRONG, .Center)
@@ -294,7 +294,7 @@ priv fn draw_numbers(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v:
 }
 
 /// The board in words: the cell under the keyboard cursor, or just the size.
-priv fn board_words(a: bloodbender.play.App) -> str {
+priv fn board_words(a: bloodsweeper.play.App) -> str {
     let s = a.saved.setup
     let .Some(cell) = a.cursor else { return "board, ${s.w} by ${s.h}" }
     let what = match a.tile(cell) {
@@ -310,7 +310,7 @@ priv fn board_words(a: bloodbender.play.App) -> str {
     "row ${cell / s.w + 1}, column ${cell % s.w + 1}, $what"
 }
 
-priv fn draw_board(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_board(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, mut v: ui.View<bloodsweeper.play.Msg>) {
     let t = a.bleeding()
     let full = fixed(l.width(), l.height())
     v.stack("board", full) { mut v =>
@@ -326,11 +326,11 @@ priv fn draw_board(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: u
         v.on_input { move e =>
             let at = l.hit(e.x, e.y)
             match e.kind {
-                .Down { clicks, .. } => if at is .Some(cell) { .Send(bloodbender.play.Msg.Down { cell, button: a.button, clicks }) } else { .Pass }
-                .Up { .. } => .Send(bloodbender.play.Msg.Up(at))
-                .Move => if at != a.hover { .Send(bloodbender.play.Msg.Hover(at)) } else { .Take }
-                .Leave => .Send(bloodbender.play.Msg.Hover(.None))
-                .Cancel => .Send(bloodbender.play.Msg.Cancel)
+                .Down { clicks, .. } => if at is .Some(cell) { .Send(bloodsweeper.play.Msg.Down { cell, button: a.button, clicks }) } else { .Pass }
+                .Up { .. } => .Send(bloodsweeper.play.Msg.Up(at))
+                .Move => if at != a.hover { .Send(bloodsweeper.play.Msg.Hover(at)) } else { .Take }
+                .Leave => .Send(bloodsweeper.play.Msg.Hover(.None))
+                .Cancel => .Send(bloodsweeper.play.Msg.Cancel)
                 _ => .Pass
             }
         }
@@ -340,7 +340,7 @@ priv fn draw_board(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: u
 // Around the board
 // ----------------
 
-priv fn button(mut v: ui.View<bloodbender.play.Msg>, key: str, label: str, w: f32, on: bool, move msg: bloodbender.play.Msg) {
+priv fn button(mut v: ui.View<bloodsweeper.play.Msg>, key: str, label: str, w: f32, on: bool, move msg: bloodsweeper.play.Msg) {
     let st = v.style(ui.Style {
         bg: .Some(ink(if on { INK } else { PANEL }))
         hover_bg: .Some(ink(if on { INK } else { LINE }))
@@ -355,7 +355,7 @@ priv fn button(mut v: ui.View<bloodbender.play.Msg>, key: str, label: str, w: f3
 }
 
 /// A button that shows a sign and has a name for screen readers.
-priv fn sign_button(mut v: ui.View<bloodbender.play.Msg>, name: str, sign: str, w: f32, move msg: bloodbender.play.Msg) {
+priv fn sign_button(mut v: ui.View<bloodsweeper.play.Msg>, name: str, sign: str, w: f32, move msg: bloodsweeper.play.Msg) {
     v.stack(name, fixed(w, 34.0)) { mut v =>
         let st = v.style(ui.Style {
             bg: .Some(ink(PANEL)), hover_bg: .Some(ink(LINE)), pressed_bg: .Some(ink(COVER_HOVER))
@@ -367,7 +367,7 @@ priv fn sign_button(mut v: ui.View<bloodbender.play.Msg>, name: str, sign: str, 
 }
 
 /// A level, underlined by hand in red when chosen.
-priv fn tab(mut v: ui.View<bloodbender.play.Msg>, label: str, w: f32, on: bool, move msg: bloodbender.play.Msg) {
+priv fn tab(mut v: ui.View<bloodsweeper.play.Msg>, label: str, w: f32, on: bool, move msg: bloodsweeper.play.Msg) {
     v.stack(label, fixed(w, 34.0)) { mut v =>
         if on {
             for i in 0..12u64 {
@@ -389,20 +389,20 @@ priv fn tab(mut v: ui.View<bloodbender.play.Msg>, label: str, w: f32, on: bool, 
 }
 
 /// The name, bleeding a little.
-priv fn draw_title(mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_title(mut v: ui.View<bloodsweeper.play.Msg>) {
     let w: f32 = 300.0
     v.stack("title", fixed(w, 84.0)) { mut v =>
         // Each drip hangs from the foot of a letter.
-        for d in [(11.0f32, 5.0f32, 24.0f32), (41.0, 4.0, 11.0), (69.0, 3.0, 17.0), (116.0, 5.0, 30.0), (145.0, 4.0, 13.0),
-            (170.0, 3.0, 8.0), (206.0, 5.0, 21.0), (221.0, 4.0, 10.0), (250.0, 4.0, 27.0), (284.0, 5.0, 16.0)] {
+        for d in [(9.0f32, 5.0f32, 24.0f32), (34.0, 4.0, 11.0), (56.0, 3.0, 17.0), (105.0, 5.0, 30.0), (134.0, 4.0, 13.0),
+            (157.0, 3.0, 8.0), (194.0, 5.0, 21.0), (216.0, 4.0, 10.0), (233.0, 4.0, 27.0), (280.0, 5.0, 16.0)] {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.0, 45.0, d.1, 6.0 + d.2), fill: ink(RED), radius: d.1 / 2.0 })
         }
-        text(mut v, "name", "BLOODBENDER", w, 70.0, 56.0, POSTER, RED, .Center)
+        text(mut v, "name", "BLOODSWEEPER", w, 70.0, 56.0, POSTER, RED, .Center)
     }
 }
 
 /// Black on a ragged stamp, as on Blood's own pages: red for a loss, white for a win.
-priv fn stamp(mut v: ui.View<bloodbender.play.Msg>, s: str, rgb: u32) {
+priv fn stamp(mut v: ui.View<bloodsweeper.play.Msg>, s: str, rgb: u32) {
     let w = 30.0 + 7.8 * s.len().to_f32()
     v.stack("stamp", fixed(w, 26.0)) { mut v =>
         for i in 0..6u64 {
@@ -414,8 +414,8 @@ priv fn stamp(mut v: ui.View<bloodbender.play.Msg>, s: str, rgb: u32) {
     }
 }
 
-priv fn draw_note(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
-    let w = bloodbender.play.PAGE_MIN
+priv fn draw_note(a: bloodsweeper.play.App, mut v: ui.View<bloodsweeper.play.Msg>) {
+    let w = bloodsweeper.play.PAGE_MIN
     let (loud, quiet) = match a.note {
         .Ready => ("", "open any cell. the first is always dry.")
         .Quiet => ("", "")
@@ -430,14 +430,14 @@ priv fn draw_note(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>)
         })
     }
     v.col("note", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 52.0 }, align: .Center, gap: 2.0 }) { mut v =>
-        if loud != "" { stamp(mut v, loud, if a.note == bloodbender.play.Note.Won { INK } else { RED }) }
+        if loud != "" { stamp(mut v, loud, if a.note == bloodsweeper.play.Note.Won { INK } else { RED }) }
         text(mut v, "more", quiet, w, 22.0, 13.0, MONO, GREY, .Center)
     }
 }
 
 priv fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
 
-priv fn draw_stats(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_stats(a: bloodsweeper.play.App, mut v: ui.View<bloodsweeper.play.Msg>) {
     let s = a.saved.setup
     let r = a.saved.record(s)
     let rate = if r.played == 0 { "-" } else { "${(100 * r.won + r.played / 2) / r.played}%" }
@@ -446,7 +446,7 @@ priv fn draw_stats(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>
         ("played", "${r.played}"), ("won", "${r.won}"), ("win rate", move rate), ("streak", move now),
         ("longest winning streak", "${r.best_wins}"), ("longest losing streak", "${r.best_losses}"),
     ]
-    for i in 0..bloodbender.play.KEEP_TIMES {
+    for i in 0..bloodsweeper.play.KEEP_TIMES {
         rows.push(("best time ${i + 1}", if i < r.times.len() { "${r.times[i]} s" } else { "-" }))
     }
     v.col("stats", ui.Box { w: .Fixed { pt: 320.0 }, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
@@ -466,7 +466,7 @@ priv fn draw_stats(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>
     }
 }
 
-priv fn draw_custom(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_custom(a: bloodsweeper.play.App, mut v: ui.View<bloodsweeper.play.Msg>) {
     let st = v.style(ui.Style {
         bg: .Some(ink(PANEL)), border_w: 1.0, border: .Some(ink(LINE)), color: .Some(ink(INK)), font: ui.Font.sized(13.0, MONO)
     })
@@ -478,9 +478,9 @@ priv fn draw_custom(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg
             text(mut v, "d", "drops, 10+", 100.0, 18.0, 12.0, MONO, GREY, .Left)
         }
         v.row("fields", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 34.0 }, gap: 10.0 }) { mut v =>
-            v.field("w", "width", a.custom[0], spec) { move s => bloodbender.play.Msg.Width(move s) }
-            v.field("h", "height", a.custom[1], spec) { move s => bloodbender.play.Msg.Height(move s) }
-            v.field("d", "drops", a.custom[2], spec) { move s => bloodbender.play.Msg.Drops(move s) }
+            v.field("w", "width", a.custom[0], spec) { move s => bloodsweeper.play.Msg.Width(move s) }
+            v.field("h", "height", a.custom[1], spec) { move s => bloodsweeper.play.Msg.Height(move s) }
+            v.field("d", "drops", a.custom[2], spec) { move s => bloodsweeper.play.Msg.Drops(move s) }
         }
         v.row("do", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fixed { pt: 34.0 }, gap: 10.0 }) { mut v =>
             button(mut v, "play", "play", 155.0, true, .PlayCustom)
@@ -489,7 +489,7 @@ priv fn draw_custom(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg
     }
 }
 
-priv fn draw_bar(a: bloodbender.play.App, w: f32, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_bar(a: bloodsweeper.play.App, w: f32, mut v: ui.View<bloodsweeper.play.Msg>) {
     v.row("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
         let side = (w - 90.0) / 2.0
         v.stack("left", fixed(side, 44.0)) { mut v =>
@@ -504,21 +504,21 @@ priv fn draw_bar(a: bloodbender.play.App, w: f32, mut v: ui.View<bloodbender.pla
     }
 }
 
-priv fn draw_tools(a: bloodbender.play.App, l: bloodbender.play.Layout, mut v: ui.View<bloodbender.play.Msg>) {
+priv fn draw_tools(a: bloodsweeper.play.App, l: bloodsweeper.play.Layout, mut v: ui.View<bloodsweeper.play.Msg>) {
     v.row("tools", ui.Box { w: .Fixed { pt: 326.0 }, h: .Fixed { pt: 34.0 }, gap: 4.0 }) { mut v =>
         button(mut v, "assist", "assist", 72.0, false, .Assist)
         button(mut v, "mode", "bandage", 76.0, a.bandage_mode, .ToggleMode)
-        button(mut v, "stats", "stats", 60.0, a.panel == bloodbender.play.Panel.Stats, .Show(.Stats))
+        button(mut v, "stats", "stats", 60.0, a.panel == bloodsweeper.play.Panel.Stats, .Show(.Stats))
         sign_button(mut v, "turn the board", "↻", 34.0, .Rotate)
         sign_button(mut v, "smaller cells", "-", 32.0, .Zoom(false))
         sign_button(mut v, "bigger cells", "+", 32.0, .Zoom(true))
     }
 }
 
-pub fn draw(a: bloodbender.play.App, mut v: ui.View<bloodbender.play.Msg>) {
+pub fn draw(a: bloodsweeper.play.App, mut v: ui.View<bloodsweeper.play.Msg>) {
     let l = a.layout()
     let s = a.saved.setup
-    let custom = a.panel == bloodbender.play.Panel.Custom || a.saved.custom
+    let custom = a.panel == bloodsweeper.play.Panel.Custom || a.saved.custom
     let level = !custom
     let (_, page) = a.page()
     let ground = v.style(ui.Style { bg: .Some(ink(GROUND)) })

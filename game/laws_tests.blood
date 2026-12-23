@@ -4,7 +4,7 @@
 /// Bend proves such laws for every board. Blood checks them here in two ways: in every state and
 /// every move of every game on small boards (`verify`'s model checker, which walks them all), and
 /// on random games on bigger ones.
-namespace bloodbender
+namespace bloodsweeper
 
 // Definitions
 // -----------
