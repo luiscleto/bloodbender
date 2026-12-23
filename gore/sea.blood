@@ -1,0 +1,86 @@
+/// The sea of blood behind the board: the wave equation on a square that repeats for ever.
+namespace bloodsweeper.gore
+
+pub const SEA: u64 = 128
+/// Grid cells per unit of the scene.
+pub const FINE: f32 = 2.0
+
+pub struct Sea {
+    pub height: Vec<f32>
+    speed: Vec<f32>
+    /// Slopes, waves and swell together, for the ray tracer.
+    pub sx: Vec<f32>
+    pub sz: Vec<f32>
+}
+
+pub fn Sea.new() -> Sea {
+    let n = SEA * SEA
+    Sea { height: Vec.filled(n, 0.0f32), speed: Vec.filled(n, 0.0f32), sx: Vec.filled(n, 0.0f32), sz: Vec.filled(n, 0.0f32) }
+}
+
+/// Something of size `r` (in cells) hits the sea at `(x, z)` in the scene.
+@overflow(wrap)
+pub fn Sea.poke(mut s: Sea, x: f32, z: f32, r: f32, force: f32) {
+    let cx = (x * FINE + 65536.0).to_i64()
+    let cz = (z * FINE + 65536.0).to_i64()
+    let reach = std.f32.ceil(r).to_i64()
+    for dz in -reach..reach + 1 {
+        for dx in -reach..reach + 1 {
+            let d = (dx * dx + dz * dz).to_f32() / (r * r)
+            if d >= 1.0 { continue }
+            let i = ((cz + dz).to_u64() % SEA) * SEA + (cx + dx).to_u64() % SEA
+            s.speed[i] -= force * (1.0 - d) * (1.0 - d)
+        }
+    }
+}
+
+/// Moves the waves on by `dt` seconds, at most 1/40.
+@overflow(wrap)
+pub fn Sea.step(mut s: Sea, dt: f32, time: f32) {
+    let pull = 90.0f32 * dt
+    let calm = std.f32.exp(-0.55 * dt)
+    for z in 0..SEA {
+        let up = ((z + SEA - 1) % SEA) * SEA
+        let down = ((z + 1) % SEA) * SEA
+        let row = z * SEA
+        for x in 0..SEA {
+            let i = row + x
+            let around = s.height[up + x] + s.height[down + x] + s.height[row + (x + 1) % SEA] + s.height[row + (x + SEA - 1) % SEA]
+            s.speed[i] = (s.speed[i] + pull * (around - 4.0 * s.height[i])) * calm
+        }
+    }
+    // The level creeps back, or every splash would sink the sea a little for good.
+    let level = std.f32.exp(-0.3 * dt)
+    for i in 0..SEA * SEA { s.height[i] = (s.height[i] + s.speed[i] * dt) * level }
+    // A slow swell, in whole waves per square so that it repeats too.
+    let turn = 6.2831853f32 / SEA.to_f32()
+    for z in 0..SEA {
+        let up = ((z + SEA - 1) % SEA) * SEA
+        let down = ((z + 1) % SEA) * SEA
+        let row = z * SEA
+        let a = 0.16 * std.f32.cos(z.to_f32() * turn * 5.0 + time * 1.1)
+        let b = 0.10 * std.f32.cos(z.to_f32() * turn * 11.0 - time * 1.9)
+        for x in 0..SEA {
+            let i = row + x
+            let c = 0.12 * wave(x.to_f32() * turn * 7.0 + time * 0.8)
+            s.sx[i] = s.height[row + (x + 1) % SEA] - s.height[row + (x + SEA - 1) % SEA] + c * 0.6
+            s.sz[i] = s.height[down + x] - s.height[up + x] + a + b * (1.0 + c * 4.0)
+        }
+    }
+}
+
+/// Close enough to a sine, and much quicker.
+@inline(always)
+pub fn wave(a: f32) -> f32 {
+    let t = a * 0.15915494
+    let p = t - std.f32.floor(t + 0.5)
+    let q = 8.0 * p - 16.0 * p * std.f32.abs(p)
+    q
+}
+
+/// Energy left in the waves, for the tests.
+pub fn Sea.stir(s: Sea) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..SEA * SEA { sum += std.f32.abs(s.height[i]) + std.f32.abs(s.speed[i]) }
+    sum
+}

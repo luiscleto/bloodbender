@@ -11,6 +11,20 @@
 - **What JavaScript does:** random seed, `localStorage`, screen size, fonts, which button was pressed,
   and starting again on Canvas 2D if the graphics device is lost. The rest is Blood.
 
+## The show
+
+`gore/` is everything around the board. It runs in a worker, so it can't slow the game down.
+
+- **Behind:** a ray tracer on the CPU, one ray a big pixel plus one reflected by the sea, dithered to
+  three ramps of six colours. The sea is the wave equation on a 128 by 128 grid.
+- **In front:** a FLIP fluid of up to 9000 particles on about 5400 cells. The pointer stirs it, and so
+  does dragging the window about.
+- **The director** decides camera, eyelids, blood and cues, and is tested without a page. JavaScript puts
+  up the words, plays the sounds and moves pixels to the canvas.
+- **It can't cheat.** `bs_mood` passes on only what the player can see.
+- Pixels start at 3 points and grow if frames don't fit. With reduced motion there is no show
+  unless you turn it on.
+
 ## Limits
 
 - The solver's problem is NP-complete, and it runs on the page's only thread. The slowest solve in 800

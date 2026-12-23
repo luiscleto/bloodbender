@@ -1,0 +1,301 @@
+/// The picture behind the board: a ray tracer for one scene. Eyes, gravestones and a sea that
+/// reflects them. Every point gets one brightness and one ramp of colours, and an ordered dither
+/// picks between neighbouring colours, as the blood on the board does.
+namespace bloodsweeper.gore
+
+/// Colours from dark to bright, as `0xaabbggrr`, the order a canvas wants.
+const RAMPS: [[u32; 6]; 3] = [
+    // Blood.
+    [0xff0a0a0a, 0xff120629, 0xff1a0a52, 0xff23107d, 0xff3a1fdc, 0xff5842ff]
+    // Bone and stone.
+    [0xff0a0a0a, 0xff1e1c22, 0xff38343d, 0xff667a93, 0xffa2c9e9, 0xffe2f1fb]
+    // The iris.
+    [0xff0a0a0a, 0xff0a1838, 0xff0c3d86, 0xff1a9ae8, 0xff70cfff, 0xffe2f1fb]
+]
+const BLOOD: u64 = 0
+const BONE: u64 = 1
+const IRIS: u64 = 2
+
+const BAYER: [f32; 16] = [
+    0.03125, 0.53125, 0.15625, 0.65625, 0.78125, 0.28125, 0.90625, 0.40625,
+    0.21875, 0.71875, 0.09375, 0.59375, 0.96875, 0.46875, 0.84375, 0.34375,
+]
+
+/// The colour of brightness `b` (0 to 1) on `ramp`, dithered for the pixel `(x, y)`.
+@inline(always) @overflow(wrap)
+pub fn shade(ramp: u64, b: f32, x: u64, y: u64) -> u32 {
+    let level = std.f32.clamp(b, 0.0, 1.0) * 4.999
+    let low = level.to_u64()
+    let up: u64 = if level - low.to_f32() > BAYER[(y % 4) * 4 + x % 4] { 1 } else { 0 }
+    RAMPS[ramp][std.num.min(low + up, 5)]
+}
+
+@derive(Copy)
+pub struct Vec3 { pub x: f32, pub y: f32, pub z: f32 }
+
+@inline(always)
+priv fn dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+@inline(always)
+pub fn unit(a: Vec3) -> Vec3 {
+    let k = 1.0 / std.f32.sqrt(dot(a, a) + 0.0000001)
+    Vec3 { x: a.x * k, y: a.y * k, z: a.z * k }
+}
+
+@derive(Copy)
+pub struct Eye {
+    pub at: Vec3
+    pub r: f32
+    /// From 0, shut, to 1, wide open.
+    pub open: f32
+    /// Where it looks.
+    pub gaze: Vec3
+    /// Half the width of the slit, from 0.03 to 0.4.
+    pub pupil: f32
+}
+
+/// A slab with a round top, standing in the sea and leaning by `lean`.
+@derive(Copy)
+pub struct Stone { pub x: f32, pub z: f32, pub w: f32, pub h: f32, pub lean: f32 }
+
+/// Where the picture is taken from. It looks along +z, tilted up by `tilt`.
+@derive(Copy)
+pub struct Camera { pub at: Vec3, pub tilt: f32, pub zoom: f32 }
+
+/// A part of the screen, from 0 to 1, that must stay dark enough to read on.
+@derive(Copy)
+pub struct Quiet { pub l: f32, pub t: f32, pub r: f32, pub b: f32, pub dark: f32 }
+
+@derive(Copy)
+priv struct Look { b: f32, ramp: u64 }
+
+@derive(Copy)
+pub struct Drip { pub x: f32, pub y: f32, pub z: f32, pub v: f32 }
+
+/// Draws the scene into `out`, `w` pixels wide.
+@overflow(wrap)
+pub fn draw_scene(
+    eyes: [Eye], stones: [Stone], drips: [Drip], sea: Sea, tile: [f32], cam: Camera, quiet: Quiet, time: f32,
+    w: u64, h: u64, mut out: [u32],
+) {
+    let aspect = w.to_f32() / h.to_f32()
+    let (st, ct) = std.f32.sin_cos(cam.tilt)
+    for y in 0..h {
+        let v = (y.to_f32() + 0.5) / h.to_f32()
+        let py = (1.0 - 2.0 * v) * cam.zoom
+        for x in 0..w {
+            let u = (x.to_f32() + 0.5) / w.to_f32()
+            let px = (2.0 * u - 1.0) * aspect * cam.zoom
+            let ray = unit(Vec3 { x: px, y: py * ct + st, z: ct - py * st })
+            let look = trace(cam.at, ray, eyes, stones, sea, tile, time)
+            let edge = std.f32.max(
+                std.f32.max(quiet.l - u, u - quiet.r) * aspect, std.f32.max(quiet.t - v, v - quiet.b))
+            let b = look.b * mix(quiet.dark, 1.0, ease(0.0, 0.09, edge))
+            out[y * w + x] = shade(look.ramp, b, x, y)
+        }
+    }
+    for i in 0..drips.len() { draw_drip(drips[i], cam, quiet, aspect, st, ct, w, h, mut out) }
+}
+
+/// A falling drop, as a streak.
+@overflow(wrap)
+priv fn draw_drip(d: Drip, cam: Camera, quiet: Quiet, aspect: f32, st: f32, ct: f32, w: u64, h: u64, mut out: [u32]) {
+    let x = d.x - cam.at.x
+    let y = d.y - cam.at.y
+    let z = d.z - cam.at.z
+    let depth = y * st + z * ct
+    if depth < 1.0 { return }
+    let u = (x / depth / cam.zoom / aspect + 1.0) * 0.5
+    let v = (1.0 - (y * ct - z * st) / depth / cam.zoom) * 0.5
+    if u < 0.0 || u >= 1.0 || v < 0.0 || v >= 1.0 { return }
+    if u > quiet.l && u < quiet.r && v > quiet.t && v < quiet.b { return }
+    let px = (u * w.to_f32()).to_u64()
+    let py = (v * h.to_f32()).to_u64()
+    let long = std.f32.clamp(d.v * 0.05 / depth / cam.zoom * h.to_f32(), 1.0, 24.0).to_u64()
+    let bright = std.f32.clamp(1.1 - depth / 70.0, 0.4, 1.0)
+    for i in 0..long {
+        if py < i { break }
+        out[(py - i) * w + px] = shade(BLOOD, bright * (1.0 - i.to_f32() / long.to_f32() * 0.6), px, py - i)
+    }
+}
+
+@inline(always)
+priv fn trace(from: Vec3, ray: Vec3, eyes: [Eye], stones: [Stone], sea: Sea, tile: [f32], time: f32) -> Look {
+    if ray.y > -0.002 { return above(from, ray, eyes, stones, tile, time) }
+    // The sea is flat to the ray, and wavy to the light.
+    let t = -from.y / ray.y
+    let x = from.x + ray.x * t
+    let z = from.z + ray.z * t
+    // Something standing in front of it?
+    let front = standing(from, ray, stones, tile, t)
+    if front.b >= 0.0 { return front }
+    let near = ball(from, ray, eyes, tile, t, time)
+    if near.b >= 0.0 { return near }
+    let far = 1.0 / (1.0 + t * 0.045)
+    let (sx, sz) = slope(sea, x, z)
+    let n = unit(Vec3 { x: -sx * 1.5 * far, y: 1.0, z: -sz * 1.5 * far })
+    let d = 2.0 * dot(ray, n)
+    let back = unit(Vec3 { x: ray.x - d * n.x, y: std.f32.max(ray.y - d * n.y, 0.01), z: ray.z - d * n.z })
+    let seen = above(Vec3 { x, y: 0.02, z }, back, eyes, stones, tile, time)
+    // Blood is a poor mirror from above and a good one along the surface.
+    let graze = 1.0 - std.f32.clamp(-dot(ray, n), 0.0, 1.0)
+    let mirror = 0.22 + 0.78 * graze * graze * graze
+    let body = 0.13 + 0.5 * std.f32.clamp(sz * 0.8 - sx * 0.4, -0.1, 0.5) * far
+    let glint = ease(0.988, 0.999, dot(back, unit(Vec3 { x: -0.35, y: 0.42, z: 1.0 }))) * 0.8
+    Look { b: mix(0.12, body + seen.b * mirror + glint, 0.35 + 0.65 * far), ramp: BLOOD }
+}
+
+/// The sea's slope at a point, smoothed between grid cells.
+@inline(always) @overflow(wrap)
+priv fn slope(sea: Sea, x: f32, z: f32) -> (f32, f32) {
+    let gx = x * FINE + 65536.0
+    let gz = z * FINE + 65536.0
+    let ix = gx.to_u64()
+    let iz = gz.to_u64()
+    let tx = gx - ix.to_f32()
+    let tz = gz - iz.to_f32()
+    let a = (iz % SEA) * SEA
+    let b = ((iz + 1) % SEA) * SEA
+    let l = ix % SEA
+    let r = (ix + 1) % SEA
+    (
+        mix(mix(sea.sx[a + l], sea.sx[a + r], tx), mix(sea.sx[b + l], sea.sx[b + r], tx), tz),
+        mix(mix(sea.sz[a + l], sea.sz[a + r], tx), mix(sea.sz[b + l], sea.sz[b + r], tx), tz),
+    )
+}
+
+/// What a ray that misses the sea meets.
+@inline(always)
+priv fn above(from: Vec3, ray: Vec3, eyes: [Eye], stones: [Stone], tile: [f32], time: f32) -> Look {
+    let front = standing(from, ray, stones, tile, 1000.0)
+    if front.b >= 0.0 { return front }
+    let near = ball(from, ray, eyes, tile, 1000.0, time)
+    if near.b >= 0.0 { return near }
+    sky(from, ray, eyes, tile, time)
+}
+
+@inline(always)
+priv fn sky(from: Vec3, ray: Vec3, eyes: [Eye], tile: [f32], time: f32) -> Look {
+    let up = std.f32.max(ray.y, 0.0)
+    let low = 1.0 - std.f32.min(up * 2.2, 1.0)
+    // Clouds on a ceiling, thinning out towards the horizon.
+    let k = 26.0 / (up + 0.12)
+    let cloud = grain(tile, ray.x * k + time * 2.0, ray.z * k) * 0.6 + grain(tile, ray.x * k * 2.3 - time, ray.z * k * 2.3) * 0.4
+    let glow: f32 = 0.0
+    if eyes.len() > 0 {
+        let to = unit(Vec3 { x: eyes[0].at.x - from.x, y: eyes[0].at.y - from.y, z: eyes[0].at.z - from.z })
+        let near = std.f32.max(dot(ray, to), 0.0)
+        glow = near * near * near * near * near * near * (0.05 + 0.30 * eyes[0].open)
+    }
+    Look { b: 0.03 + 0.17 * low * low + (cloud - 0.42) * (0.22 + glow) + glow * 0.45, ramp: BLOOD }
+}
+
+/// The nearest gravestone before `limit`, or a brightness below 0.
+@inline(always)
+priv fn standing(from: Vec3, ray: Vec3, stones: [Stone], tile: [f32], limit: f32) -> Look {
+    let best = limit
+    let look = Look { b: -1.0, ramp: BONE }
+    if ray.z < 0.05 { return look }
+    let inv = 1.0 / ray.z
+    for i in 0..stones.len() {
+        let s = stones[i]
+        let t = (s.z - from.z) * inv
+        if t <= 0.1 || t >= best { continue }
+        let y = from.y + ray.y * t
+        let x = from.x + ray.x * t - s.x - y * s.lean
+        let fog = 1.0 / (1.0 + t * t * 0.0016)
+        if inside(s, x, y) {
+            best = t
+            // A cross, cut into the face.
+            let cy = y - (s.h - s.w)
+            let cut = (std.f32.abs(x) < s.w * 0.11 && cy < s.w * 0.45 && cy > -s.w * 0.75)
+                || (std.f32.abs(cy) < s.w * 0.11 && std.f32.abs(x) < s.w * 0.38)
+            let rough = grain(tile, x * 23.0 + s.x * 31.0, y * 23.0)
+            let wet = ease(0.9, 0.0, y - rough * 0.8)
+            let lit = 0.18 + 0.24 * rough + 0.10 * (y / s.h)
+            look = Look { b: mix(0.12, if cut { 0.02 } else { lit * (1.0 - 0.5 * wet) }, fog), ramp: if wet > 0.5 { BLOOD } else { BONE } }
+        } else {
+            // Its side: the same outline, a little further back.
+            let t2 = (s.z + 0.5 - from.z) * inv
+            let y2 = from.y + ray.y * t2
+            let x2 = from.x + ray.x * t2 - s.x - y2 * s.lean
+            if t2 < best && inside(s, x2, y2) {
+                best = t2
+                look = Look { b: mix(0.12, 0.05, fog), ramp: BONE }
+            }
+        }
+    }
+    look
+}
+
+@inline(always)
+priv fn inside(s: Stone, x: f32, y: f32) -> bool {
+    if y < -0.1 || std.f32.abs(x) > s.w { return false }
+    let over = y - (s.h - s.w)
+    over <= 0.0 || x * x + over * over < s.w * s.w
+}
+
+/// The nearest eye before `limit`, or a brightness below 0.
+@inline(always)
+priv fn ball(from: Vec3, ray: Vec3, eyes: [Eye], tile: [f32], limit: f32, time: f32) -> Look {
+    let best = limit
+    let found = eyes.len()
+    for i in 0..eyes.len() {
+        let e = eyes[i]
+        let o = Vec3 { x: from.x - e.at.x, y: from.y - e.at.y, z: from.z - e.at.z }
+        let b = dot(o, ray)
+        let q = b * b - dot(o, o) + e.r * e.r
+        if q <= 0.0 { continue }
+        let t = -b - std.f32.sqrt(q)
+        if t > 0.1 && t < best { best = t; found = i }
+    }
+    if found == eyes.len() { return Look { b: -1.0, ramp: BLOOD } }
+    let e = eyes[found]
+    let k = 1.0 / e.r
+    skin(e, Vec3 {
+        x: (from.x + ray.x * best - e.at.x) * k, y: (from.y + ray.y * best - e.at.y) * k, z: (from.z + ray.z * best - e.at.z) * k
+    }, tile, time)
+}
+
+/// An eye at `n` on its surface. Lids first, then what they show.
+@inline(always)
+priv fn skin(e: Eye, n: Vec3, tile: [f32], time: f32) -> Look {
+    let light = std.f32.max(dot(n, Vec3 { x: -0.42, y: 0.62, z: -0.66 }), 0.0)
+    let arch = 1.0 - n.x * n.x * 1.15
+    let upper = arch * 0.80 * e.open - 0.10
+    let lower = -arch * 0.46 * e.open - 0.10
+    let gap = std.f32.min(upper - n.y, n.y - lower)
+    if gap < 0.0 || n.z > 0.05 {
+        // Folds that follow the edge of the lid.
+        let fold = grain(tile, n.x * 34.0, gap * 150.0 + n.x * n.x * 60.0)
+        let pore = grain(tile, n.x * 130.0, n.y * 130.0)
+        let rim = ease(-0.05, 0.0, gap) * (if e.open > 0.02 { 1.0f32 } else { 0.35f32 })
+        return Look { b: 0.07 + light * (0.16 + 0.34 * fold * fold + 0.12 * pore) + rim * 0.42, ramp: BLOOD }
+    }
+    let shadow = ease(0.0, 0.16, upper - n.y) * 0.7 + 0.3
+    if dot(n, Vec3 { x: -0.34, y: 0.36, z: -0.87 }) > 0.991 { return Look { b: 1.0, ramp: BONE } }
+    let ahead = dot(n, e.gaze)
+    // The iris lies in the plane across the gaze.
+    let side = unit(Vec3 { x: -e.gaze.z, y: 0.0, z: e.gaze.x })
+    let px = dot(n, side)
+    let py = (n.y - ahead * e.gaze.y) / std.f32.sqrt(std.f32.max(1.0 - e.gaze.y * e.gaze.y, 0.1))
+    let r2 = px * px + py * py
+    if ahead > 0.0 && r2 < 0.25 {
+        let r = std.f32.sqrt(r2)
+        let sx = px / e.pupil
+        let sy = py / 0.37
+        // Two arcs that meet in points, like a cat's.
+        let slit = std.f32.abs(sx) + sy * sy
+        if slit < 1.0 { return Look { b: 0.0, ramp: BLOOD } }
+        let turn = std.f32.atan2(py, px) * 40.7436654
+        let fibre = grain(tile, turn * 3.0, r * 26.0 + time * 0.6)
+        let ring = 1.0 - ease(0.40, 0.5, r)
+        return Look { b: (0.30 + 0.62 * fibre + 0.25 * ease(1.6, 1.0, slit)) * (0.25 + 0.75 * ring) * shadow, ramp: IRIS }
+    }
+    // Veins are where two noises agree, thicker towards the corners.
+    let vein = std.f32.abs(grain(tile, n.x * 70.0, n.y * 70.0 + 40.0) - 0.5) * 2.0
+        + std.f32.abs(grain(tile, n.x * 150.0 + 90.0, n.y * 150.0) - 0.5) * 0.5
+    let sore = std.f32.clamp(n.x * n.x * 1.3 + 0.08, 0.0, 0.7)
+    if vein < sore * 0.55 { return Look { b: (0.55 + 0.25 * light) * shadow, ramp: BLOOD } }
+    Look { b: (0.42 + 0.42 * light) * shadow, ramp: BONE }
+}

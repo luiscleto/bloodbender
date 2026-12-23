@@ -21,6 +21,9 @@ const MONO: u8 = ui.FACE_MONO
 const STRONG: u8 = ui.FACE_TABULAR_MONO
 const POSTER: u8 = ui.FACE_BOLD
 
+/// Where the board starts, below the title, the levels and the bar.
+const BOARD_TOP: f32 = 194.0
+
 /// Paint blocks per cell side, for the dithered blood.
 const GRAIN: u64 = 4
 /// Seconds the blood takes to cross one cell.
@@ -521,8 +524,8 @@ pub fn draw(a: bloodsweeper.play.App, mut v: ui.View<bloodsweeper.play.Msg>) {
     let custom = a.panel == bloodsweeper.play.Panel.Custom || a.saved.custom
     let level = !custom
     let (_, page) = a.page()
-    let ground = v.style(ui.Style { bg: .Some(ink(GROUND)) })
-    v.col("page", ui.Box { w: .Fill, h: .Fill, min_h: page, align: .Center, gap: 6.0, style: ground }) { mut v =>
+    // No ground of its own: the page, or the show behind it, is what you see around the board.
+    v.col("page", ui.Box { w: .Fill, h: .Fill, min_h: page, align: .Center, gap: 6.0 }) { mut v =>
         v.spacer("top", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
         draw_title(mut v)
         v.row("levels", ui.Box { w: .Fixed { pt: 326.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>

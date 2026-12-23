@@ -1,0 +1,47 @@
+/// The flood as a picture: particles run together into one surface, lit from the top left.
+namespace bloodsweeper.gore
+
+/// Adds the particles up in `wet`, one number per pixel, then paints it over nothing in `out`.
+/// `scale` is pixels per grid cell.
+@overflow(wrap)
+pub fn draw_flood(f: Flood, tile: [f32], scale: f32, w: u64, h: u64, mut wet: [f32], mut out: [u32]) {
+    for i in 0..w * h { wet[i] = 0.0 }
+    let r = std.f32.max(0.95 * scale, 1.2)
+    let k = 1.0 / (r * r)
+    for i in 0..f.n {
+        // The walls are off the screen.
+        let px = (f.x[i] - 1.0) * scale - 0.5
+        let py = (f.y[i] - 1.0) * scale - 0.5
+        // Quick particles stretch into streaks.
+        let fast = std.f32.min((std.f32.abs(f.u[i]) + std.f32.abs(f.v[i])) * 0.012, 0.5)
+        let x0 = std.f32.max(px - r, 0.0).to_u64()
+        let y0 = std.f32.max(py - r, 0.0).to_u64()
+        let x1 = std.num.min((px + r).to_u64() + 1, w)
+        let y1 = std.num.min((py + r).to_u64() + 1, h)
+        for y in y0..std.num.max(y0, y1) {
+            let dy = y.to_f32() - py
+            for x in x0..std.num.max(x0, x1) {
+                let dx = x.to_f32() - px
+                let d = 1.0 - (dx * dx + dy * dy) * k
+                if d > 0.0 { wet[y * w + x] += d * d * (1.0 + fast) }
+            }
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            let here = wet[i]
+            if here < 0.42 { out[i] = 0; continue }
+            let l = if x > 0 { wet[i - 1] } else { here }
+            let t = if y > 0 { wet[i - w] } else { here }
+            let r = if x + 1 < w { wet[i + 1] } else { here }
+            let b = if y + 1 < h { wet[i + w] } else { here }
+            // Thin edges bulge towards the light, deep blood is dark.
+            let bulge = std.f32.clamp(((r - l) * 0.45 + (b - t) * 0.9) / std.f32.sqrt(here), -0.6, 1.0)
+            let murk = grain(tile, x.to_f32() * 1.7, y.to_f32() * 1.7)
+            let deep = std.f32.min(here, 3.0) / 3.0
+            let shine: f32 = if bulge > 0.62 { 0.35 } else { 0.0 }
+            out[i] = shade(BLOOD, 0.72 - 0.26 * deep + 0.30 * bulge + (murk - 0.5) * 0.22 + shine, x, y)
+        }
+    }
+}

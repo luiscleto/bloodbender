@@ -1,0 +1,87 @@
+/// Every sound, made from sines and noise. Nothing is recorded.
+namespace bloodsweeper.gore
+
+pub const RATE: u64 = 32000
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Drone, Beat, Hit, Pour, Wake, Sigh }
+
+/// Seconds of each. `Drone` and `Pour` loop.
+pub fn Sound.long(s: Sound) -> f32 {
+    match s { .Drone => 8.0, .Beat => 0.55, .Hit => 3.2, .Pour => 4.0, .Wake => 1.2, .Sigh => 3.5 }
+}
+
+pub fn Sound.of(i: u32) -> Option<Sound> {
+    match i { 0 => .Some(.Drone), 1 => .Some(.Beat), 2 => .Some(.Hit), 3 => .Some(.Pour), 4 => .Some(.Wake), 5 => .Some(.Sigh), _ => .None }
+}
+
+pub fn Sound.play(s: Sound) -> Vec<f32> {
+    let n = (s.long() * RATE.to_f32()).to_u64()
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    let dice = Dice.new(99)
+    let turn: f32 = 6.2831853
+    // Two filters in a row, for noise that rumbles.
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    // Phase of a voice that slides.
+    let slide: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / RATE.to_f32()
+        let hiss = dice.roll() * 2.0 - 1.0
+        out[i] = match s {
+            // Whole numbers of turns in 8 seconds, so the ends meet.
+            .Drone => {
+                let sway = 0.6 + 0.4 * wave(turn * t / 8.0)
+                let low = wave(turn * t * 41.0) * 0.30 + wave(turn * t * 41.375) * 0.30 + wave(turn * t * 61.5) * 0.14 * sway
+                low + wave(turn * t * 87.0) * 0.05 * (1.0 - sway) + wave(turn * t * 92.25) * 0.05 * (1.0 - sway)
+            }
+            .Beat => {
+                let lub = std.f32.exp(-t * 17.0) * wave(turn * (52.0 * t - 24.0 * t * t))
+                let u = t - 0.19
+                let dub = if u > 0.0 { std.f32.exp(-u * 21.0) * wave(turn * (44.0 * u - 20.0 * u * u)) } else { 0.0 }
+                (lub + 0.7 * dub) * 0.85
+            }
+            .Hit => {
+                slide += (34.0 + 90.0 * std.f32.exp(-t * 7.0)) / RATE.to_f32()
+                a += (hiss - a) * 0.09
+                let body = wave(turn * slide) * std.f32.exp(-t * 1.5) * 0.8
+                let brass = (saw(t * 55.0) + saw(t * 55.4) + saw(t * 82.3)) * 0.13 * std.f32.exp(-t * 1.3) * std.f32.min(t * 14.0, 1.0)
+                b += (brass - b) * (0.03 + 0.25 * std.f32.exp(-t * 2.2))
+                body + b * 1.4 + a * std.f32.exp(-t * 9.0) * 1.6
+            }
+            .Pour => {
+                a += (hiss - a) * (0.05 + 0.03 * wave(turn * t * 0.75))
+                b += (a - b) * 0.12
+                b * 2.4
+            }
+            .Wake => {
+                // Wet and slow.
+                a += (hiss - a) * 0.22
+                let squeeze = wave(turn * (t * 23.0 + 3.0 * wave(t * 9.0)))
+                a * std.f32.max(squeeze, 0.0) * ease(0.0, 0.2, t) * ease(1.2, 0.5, t) * 0.7
+            }
+            .Sigh => {
+                a += (hiss - a) * (0.02 + 0.10 * ease(3.5, 0.4, t))
+                a * ease(0.0, 0.9, t) * ease(3.5, 1.2, t) * 0.9
+            }
+        }
+    }
+    if s == Sound.Pour { join(mut out) }
+    out
+}
+
+@inline(always)
+priv fn saw(x: f32) -> f32 { 2.0 * (x - std.f32.floor(x)) - 1.0 }
+
+/// Fades the end of a loop into its start.
+priv fn join(mut out: Vec<f32>) {
+    let n = out.len()
+    let m: u64 = 8000
+    for i in 0..m {
+        let k = i.to_f32() / m.to_f32()
+        out[n - m + i] = mix(out[n - m + i], out[i], k)
+    }
+    // The start has been heard by then.
+    for i in 0..n - m { out[i] = out[i + m] }
+    out.truncate(n - m)
+}

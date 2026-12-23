@@ -1,9 +1,6 @@
 # bloodsweeper
 
-![Demo: a Beginner board gets stuck, the assist opens a dry cell, then a drop bursts and floods the board](docs/demo.gif)
-
-*Three cells in, nothing more can be deduced, so the assist opens a dry one instead of making you
-guess. Then somebody clicks a drop.*
+![Demo: a huge eye wakes up in a sea of blood, then somebody clicks a drop and blood floods the screen](docs/demo.gif)
 
 Minesweeper with a no-guess assist, written in [Blood](https://github.com/anomalyco/blood), interface
 included. **Play: https://cleto.dev/bloodsweeper/**
@@ -11,6 +8,15 @@ included. **Play: https://cleto.dev/bloodsweeper/**
 It is the sequel to [minebender](https://github.com/luiscleto/minebender), the same game in Bend 2.
 Mines are drops of blood and flags are bandages. Red always means blood: nothing safe is drawn in it.
 Hit a drop and it all comes out.
+
+## The show
+
+Something is watching you play. It only knows what you can see, so it won't give a drop away. Each loss
+opens another eye.
+
+The ray tracer, both fluid simulations, the camera and every sound are Blood too, running on your
+processor in a worker. Stir the blood with the mouse, or shake the window. Sound is off until you turn it
+on, effects can be switched off, and with reduced motion they start off.
 
 ## The assist
 
@@ -25,7 +31,8 @@ that cell is shown. Bandages don't count as knowledge.
 | `game/` | the rules, the solver, and the laws they must obey (`laws_tests.blood`) |
 | `play/` | input, clock, levels, statistics |
 | `app/` | everything on screen, and what the browser calls |
-| `docs/` | the page: a little HTML, `boot.js`, and what `build.sh` puts in `docs/blood/` |
+| `gore/` | the show: ray tracer, fluids, director, synthesiser |
+| `docs/` | the page: a little HTML and JavaScript, and what `build.sh` compiles |
 
 `game/` and `play/` declare `caps: []`, so the compiler refuses them any clock, file, network or
 randomness. The solver takes a `Knowledge`, never a `Game`, so it can't peek at the drops.
@@ -46,8 +53,8 @@ That is strong evidence, not a proof for all boards.
 Needs Blood 0.0.19, `wasm-ld` (package `lld`) and `patch`.
 
 ```sh
-./check.sh   # types, lint, laws, app logic
-./build.sh   # compiles to WebAssembly and fills docs/blood/
+./check.sh   # types, lint, laws, app logic, the show
+./build.sh   # compiles to WebAssembly and fills docs/
 python3 -m http.server -d docs
 ```
 
@@ -55,8 +62,8 @@ python3 -m http.server -d docs
 
 ## License
 
-MIT (see `LICENSE`). `docs/blood/` is Blood's web host, slightly patched (`tools/host.patch`), and
-compiler output that includes parts of Blood's runtime and standard library: MIT, see
+MIT (see `LICENSE`). `docs/blood/` is Blood's web host, slightly patched (`tools/host.patch`).
+It and `docs/gore/` hold compiler output that includes parts of Blood's runtime and standard library: MIT, see
 `docs/blood/LICENSE`. The fonts are [OpenMono](https://github.com/anomalyco/openmono) and
 [Anton](https://github.com/googlefonts/AntonFont), under the SIL Open Font License
 (`docs/fonts/OFL-*.txt`).

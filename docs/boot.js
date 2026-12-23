@@ -50,6 +50,13 @@ globalThis.onBloodOpen = (exports, opened, alloc) => {
   fit()
 }
 
+// What the show around the game may know; see bs_mood in app/web.blood.
+const MOOD = 12
+globalThis.bloodMood = () => blood && lend(MOOD * 4, at => {
+  blood.bs_mood(handle, at, MOOD)
+  return new Float32Array(blood.memory.buffer, at, MOOD).slice()
+})
+
 // Called by blood/window.js after every frame.
 globalThis.onBloodStep = () => { save(); fit() }
 

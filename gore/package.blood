@@ -1,0 +1,8 @@
+/// The horror around the board: two fluid simulations, a ray tracer, a director and a synthesiser.
+/// It knows only what the player can see, so it can't give a drop away.
+Package {
+    name: "bloodsweeper.gore"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi { symbols: ["gore_*"] }
+}

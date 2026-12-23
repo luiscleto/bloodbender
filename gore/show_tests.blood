@@ -1,0 +1,91 @@
+/// The show must go on: every act ends, cues come once, and no sound is loud enough to hurt.
+namespace bloodsweeper.gore
+
+priv const DT: f32 = 0.016
+
+/// Runs `seconds` of the show and counts how often `cue` came.
+priv fn run(mut d: Director, s: Stage, seconds: f32, cue: u32) -> u64 {
+    let hits: u64 = 0
+    for _ in 0..(seconds / DT).to_u64() { if d.step(DT, s) & cue != 0 { hits += 1 } }
+    hits
+}
+
+test "the opening plays each cue once, then hands over the game" {
+    for cue in [CARD_ONE, CARD_TWO, TITLE, HANDS_OFF, HIT] {
+        let d = Director.new(1, true)
+        assert d.game_in == 0.0
+        assert run(mut d, Stage {}, 10.0, cue) == 1
+        assert d.act == Act.Play && d.game_in == 1.0 && d.bars == 0.0
+    }
+}
+
+test "the opening can be skipped" {
+    let d = Director.new(1, true)
+    let _ = run(mut d, Stage {}, 0.5, 0)
+    d.skip()
+    assert run(mut d, Stage {}, 1.0, HANDS_OFF) == 1
+}
+
+test "a loss floods the screen once, then lets go of it" {
+    let d = Director.new(1, false)
+    let lost = Stage { status: 2 }
+    let _ = run(mut d, Stage { status: 1 }, 1.0, 0)
+    assert run(mut d, lost, 2.0, HIT | LOST) == 2
+    assert d.front && d.level > 0.4 && d.bars > 0.9
+    assert run(mut d, lost, 6.0, HIT | LOST) == 0
+    assert !d.front && d.level < 0.05 && d.bars == 0.0
+}
+
+test "the opening plays over a game that is already lost" {
+    let d = Director.new(1, true)
+    assert run(mut d, Stage { status: 2, game: 4 }, 10.0, HIT | TITLE | LOST) == 2
+    assert d.losses == 0 && d.act == Act.Play
+}
+
+test "a new game ends the scene at once" {
+    let d = Director.new(1, false)
+    let _ = d.step(DT, Stage {})
+    let _ = run(mut d, Stage { status: 2 }, 1.5, 0)
+    assert d.step(DT, Stage { status: 0, game: 1 }) & CLEAR != 0
+    assert d.act == Act.Play && !d.front
+}
+
+test "every loss opens another eye, up to seven, and a win shuts them all" {
+    let d = Director.new(1, false)
+    let _ = d.step(DT, Stage {})
+    for i in 0..10u32 {
+        let _ = run(mut d, Stage { status: 2, game: i }, 1.0, 0)
+        assert d.eyes.len() == std.num.min(2 + i.to_u64(), 7)
+        let _ = run(mut d, Stage { status: 0, game: i + 1 }, 1.0, 0)
+    }
+    let _ = run(mut d, Stage { status: 3, game: 10 }, 8.0, 0)
+    for i in 0..d.eyes.len() { assert d.eyes[i].open < 0.02 }
+}
+
+test "sounds stay within range, and loops meet" {
+    for i in 0..6u32 {
+        let .Some(s) = Sound.of(i) else { assert false; return }
+        let made = s.play()
+        let peak: f32 = 0.0
+        for k in 0..made.len() { peak = std.f32.max(peak, std.f32.abs(made[k])) }
+        assert peak > 0.05 && peak < 1.6
+        if s == Sound.Drone || s == Sound.Pour {
+            assert std.f32.abs(made[0] - made[made.len() - 1]) < 0.15
+        }
+    }
+}
+
+test "every colour is solid, and brighter is never darker" {
+    for ramp in 0..3u64 {
+        for x in 0..4u64 {
+            let last: u32 = 0
+            for k in 0..50u64 {
+                let c = shade(ramp, k.to_f32() / 50.0, x, x * 3)
+                assert c >> 24 == 255
+                let sum = (c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255)
+                assert sum >= last
+                last = sum
+            }
+        }
+    }
+}

@@ -15,7 +15,8 @@
   @font-face { font-family: OpenMono; font-weight: 400; src: url(fonts/OpenMono-Regular.woff2) format("woff2"); }
   @font-face { font-family: OpenMono; font-weight: 700; src: url(fonts/OpenMono-Bold.woff2) format("woff2"); }
   @font-face { font-family: Anton; src: url(fonts/Anton-Regular.ttf) format("truetype"); }
-  html, body { margin: 0; background: #0a0a0a; color: #a2a2a2; }
+  html { background: #0a0a0a; }
+  body { margin: 0; color: #a2a2a2; }
   body { font: 13px/1.55 OpenMono, ui-monospace, Menlo, monospace; }
   /* Blood draws the whole surface. boot.js gives it the size it asks for. */
   #surface {
@@ -31,15 +32,39 @@
   :is(#access, #access-overlay) :is(button, input):focus-visible { outline: 2px solid #f2f2f2; outline-offset: 2px; }
   :is(#access, #access-overlay).pointer-focus button:focus { outline: none; }
   #error { color: #0a0a0a; background: #dc1f3a; padding: 8px 12px; margin: 12px auto; max-width: 40em; }
-  footer { max-width: 44em; margin: 0 auto; padding: 20px 16px 48px; }
+  footer { max-width: 44em; margin: 24px auto 0; padding: 20px 16px 48px; background: #0a0a0ae8; }
   footer h2 { font-size: 13px; color: #f2f2f2; margin: 18px 0 4px; }
   footer p, footer ul { margin: 0; }
   footer ul { padding-left: 1.4em; }
   footer a { color: #f2f2f2; text-decoration-color: #dc1f3a; text-underline-offset: 3px; }
   kbd { font: inherit; color: #f2f2f2; background: #1c1c1c; padding: 0 5px; }
+  /* The show: a scene behind the game, blood in front of it, and the words. gore/show.js runs it. */
+  #scene, #spill, #film { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #scene, #spill { z-index: -1; image-rendering: pixelated; }
+  #spill.over { z-index: 5; }
+  #film { z-index: 6; overflow: hidden; text-align: center; }
+  #film i { position: absolute; left: 0; right: 0; height: 11vh; background: #000; }
+  #film i:first-child { top: 0; transform: translateY(calc(-100% * (1 - var(--bars, 0)))); }
+  #film i:nth-child(2) { bottom: 0; transform: translateY(calc(100% * (1 - var(--bars, 0)))); }
+  #words { position: absolute; inset: 0; display: grid; place-content: center; padding: 0 16px; opacity: 0; }
+  #words b { font: 400 min(15vw, 150px)/1 Anton, Impact, sans-serif; color: #f2f2f2; text-transform: uppercase; text-shadow: 0 0 40px #0a0a0a, 0 0 12px #0a0a0a, 0 4px 0 #0a0a0a; }
+  #words span { font-size: min(4vw, 18px); color: #f2f2f2; margin-top: 14px; justify-self: center; background: #0a0a0a; padding: 2px 10px; }
+  #words.red b { color: #dc1f3a; }
+  #words.small b { font-size: min(9vw, 72px); }
+  #words.on { opacity: 1; animation: push 4s cubic-bezier(.1, .7, .2, 1) both; }
+  @keyframes push { from { transform: scale(1.12); letter-spacing: .04em; } to { transform: scale(1); letter-spacing: 0; } }
+  #show { display: none; gap: 6px; }
+  .show #show { display: flex; flex-wrap: wrap; margin-top: 18px; }
+  #show button { font: inherit; color: #f2f2f2; background: #141414; border: 1px solid #2b2b2b; padding: 5px 10px; cursor: pointer; }
+  #show button:hover { background: #2b2b2b; }
+  #show button:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 2px; }
+  @media (min-width: 900px) { .show #show { position: fixed; right: 14px; top: 14px; margin: 0; z-index: 7; } }
 </style>
 </head>
 <body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<canvas id="spill" aria-hidden="true"></canvas>
+<div id="film" aria-hidden="true"><i></i><i></i><div id="words"><b></b><span></span></div></div>
 <main id="surface" aria-label="bloodsweeper">
   <canvas id="back"></canvas>
   <canvas id="labels"></canvas>
@@ -47,6 +72,11 @@
 </main>
 <p id="error" role="alert" hidden></p>
 <footer>
+  <div id="show">
+    <button id="sound" aria-pressed="false">sound off</button>
+    <button id="effects" aria-pressed="true">effects on</button>
+    <button id="again">play the opening</button>
+  </div>
   <h2>how to play</h2>
   <ul>
     <li>Some cells hold a drop of blood. Open all the others. A number counts the drops around it.</li>
@@ -61,10 +91,12 @@
     that cell turns white. Bandages don't count as knowledge.</p>
   <h2>made of blood</h2>
   <p>The rules, the solver and everything drawn above are <a href="https://github.com/anomalyco/blood">Blood</a>,
-    compiled to WebAssembly. <a href="https://github.com/luiscleto/bloodsweeper">The source is on GitHub.</a>
+    compiled to WebAssembly. So is the show: a ray tracer, two fluid simulations and a synthesiser, on your
+    processor. It only knows what you can see, so the eye won't give a drop away. <a href="https://github.com/luiscleto/bloodsweeper">The source is on GitHub.</a>
     It bleeds after <a href="https://cleto.dev/minebender/">minebender</a>, the same game in Bend.
     A fan project, not affiliated with Anomaly.</p>
 </footer>
+<script type="module" src="gore/show.js"></script>
 <script type="module" src="boot.js"></script>
 </body>
 </html>

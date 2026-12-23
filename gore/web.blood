@@ -1,0 +1,150 @@
+/// What the page's worker calls. All buffers are the caller's.
+namespace bloodsweeper.gore
+
+const MOST: u64 = 9000
+
+struct Gore {
+    director: Director
+    flood: Flood
+    sea: Sea
+    tile: Vec<f32>
+    wet: Vec<f32>
+    dice: Dice
+    w: u64
+    h: u64
+}
+
+@export("gore_open")
+pub fn gore_open(seed: u64, opening: bool) -> u64 {
+    std.hot.box_new<Gore>(Gore {
+        director: Director.new(seed, opening), flood: Flood.new(4, 4, 0), sea: Sea.new(), tile: noise_tile(seed)
+        wet: [], dice: Dice.new(seed + 1), w: 0, h: 0
+    })
+}
+
+@export("gore_skip")
+pub fn gore_skip(handle: u64) {
+    let .Some(g) = std.hot.try_box_take<Gore>(handle) else { return }
+    defer { std.hot.box_put<Gore>(handle, move g) }
+    g.director.skip()
+}
+
+/// Sets the picture's size in its own big pixels. The blood on screen keeps its place.
+@export("gore_size")
+pub fn gore_size(handle: u64, w: u32, h: u32) {
+    let .Some(g) = std.hot.try_box_take<Gore>(handle) else { return }
+    defer { std.hot.box_put<Gore>(handle, move g) }
+    g.w = w.to_u64()
+    g.h = h.to_u64()
+    g.wet = Vec.filled(g.w * g.h, 0.0f32)
+    let (gw, gh) = tank(g.w, g.h)
+    if gw == g.flood.gw && gh == g.flood.gh { return }
+    let old = std.mem.replace(mut g.flood, Flood.new(gw, gh, MOST))
+    for i in 0..old.n {
+        g.flood.spill(
+            old.x[i] / old.gw.to_f32() * gw.to_f32(), old.y[i] / old.gh.to_f32() * gh.to_f32(), old.u[i], old.v[i])
+    }
+}
+
+/// Grid cells for a picture of `w` by `h`: about 5000 of them, whatever its shape.
+priv fn tank(w: u64, h: u64) -> (u64, u64) {
+    let cell = std.f32.sqrt((w * h).to_f32() / 5400.0)
+    ((w.to_f32() / cell).to_u64() + 2, (h.to_f32() / cell).to_u64() + 2)
+}
+
+/// One frame. `now` is what the page knows, in the order it is read below; `said` takes the answers.
+/// Pictures are `0xaabbggrr` and see-through where `front` has no blood.
+@export("gore_frame")
+pub fn gore_frame(handle: u64, now: [f32], mut said: [f32], mut back: [u32], mut front: [u32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Gore>(handle) else { return 0 }
+    defer { std.hot.box_put<Gore>(handle, move g) }
+    let n = g.w * g.h
+    if n == 0 || now.len() < 20 || said.len() < 6 || back.len() < n || front.len() < n { return 0 }
+    let dt = std.f32.clamp(now[0], 0.001, 0.05)
+    let aspect = g.w.to_f32() / g.h.to_f32()
+    let cues = g.director.step(dt, Stage {
+        aspect, mx: now[1], my: now[2], awake: now[5] > 0.0, status: now[6].to_u32(), game: now[7].to_u32(), opened: now[8]
+        quiet: Quiet { l: now[11], t: now[12], r: now[13], b: now[14], dark: now[15] }
+    })
+    g.waves(dt)
+    g.pour(dt, now)
+
+    // The page fades in late, so the opening has the whole screen.
+    let dark = mix(1.0, now[15], g.director.game_in)
+    draw_scene(
+        g.director.eyes, g.director.stones, g.director.drips, g.sea, g.tile, g.director.cam
+        Quiet { l: now[11], t: now[12], r: now[13], b: now[14], dark }, g.director.time, g.w, g.h, mut back)
+    let scale = g.w.to_f32() / (g.flood.gw - 2).to_f32()
+    draw_flood(g.flood, g.tile, scale, g.w, g.h, mut g.wet, mut front)
+    said[0] = if g.director.front { 1.0 } else { 0.0 }
+    said[1] = g.director.shake * g.director.shake
+    said[2] = g.director.bars
+    said[3] = g.director.game_in
+    said[4] = g.director.pulse
+    said[5] = g.flood.n.to_f32()
+    cues
+}
+
+priv fn Gore.waves(mut g: Gore, dt: f32) {
+    for i in 0..g.director.drips.len() {
+        if g.director.land(i) is .Some(at) { g.sea.poke(at.x, at.z, 2.6, 7.0) }
+    }
+    g.sea.step(std.f32.min(dt, 0.025), g.director.time)
+}
+
+/// Everything that adds blood to the screen, takes it away or moves it.
+priv fn Gore.pour(mut g: Gore, dt: f32, now: [f32]) {
+    let w = (g.flood.gw - 2).to_f32()
+    let h = (g.flood.gh - 2).to_f32()
+    let goal = g.flood.volume(g.director.level)
+    let t = g.director.t
+    if g.director.act == Act.Loss && t < 3.8 {
+        let bx = 1.0 + now[9] * w
+        let by = 1.0 + now[10] * h
+        // First the drop bursts, then the ceiling gives way.
+        let burst: u64 = if t < 0.30 { 44 } else if t < 1.0 { 12 } else { 0 }
+        for _ in 0..burst {
+            let a = g.dice.between(0.0, 6.2831853)
+            let (sin, cos) = std.f32.sin_cos(a)
+            // The quickest start furthest out, so that they fly apart instead of shoving.
+            let k = g.dice.roll()
+            let r = 0.4 + 3.4 * k
+            let v = 8.0 + 52.0 * k * k
+            g.flood.spill(bx + r * cos, by + r * sin, v * cos, v * sin - 12.0)
+        }
+        if t > 0.7 {
+            for spout in 0..5u64 {
+                let x = 1.0 + w * (0.08 + 0.21 * spout.to_f32() + 0.03 * wave(t * (1.0 + spout.to_f32() * 0.4) + spout.to_f32()))
+                for _ in 0..9u64 {
+                    if g.flood.n >= goal { break }
+                    g.flood.spill(x + g.dice.between(-1.6, 1.6), g.dice.between(1.3, 2.6), g.dice.between(-2.0, 2.0), g.dice.between(20.0, 40.0))
+                }
+            }
+        }
+    } else if g.flood.n > goal {
+        g.flood.drain(std.num.min(g.flood.n - goal, 60 + g.flood.n / 60), mut g.dice)
+    } else if g.flood.n + 3 < goal && g.dice.roll() < 0.3 {
+        // A puddle that is short of blood gets it a drop at a time.
+        g.flood.spill(1.0 + w * g.dice.roll(), 1.4, 0.0, 8.0)
+    }
+    if g.flood.n == 0 { return }
+    let mu = now[3] * w
+    let mv = now[4] * h
+    if mu * mu + mv * mv > 4.0 {
+        g.flood.stir(1.0 + now[1] * w, 1.0 + now[2] * h, std.f32.clamp(mu, -55.0, 55.0), std.f32.clamp(mv, -55.0, 55.0), 5.5)
+    }
+    let steps: u64 = if dt > 0.036 { 3 } else if dt > 0.02 { 2 } else { 1 }
+    for _ in 0..steps {
+        g.flood.step(dt / steps.to_f32(), std.f32.clamp(now[16], -400.0, 400.0), std.f32.clamp(now[17], -400.0, 400.0))
+    }
+}
+
+/// Writes sound number `i`, `RATE` samples a second, and returns its length. An `out` that is too
+/// short gets nothing.
+@export("gore_sound")
+pub fn gore_sound(i: u32, mut out: [f32]) -> u32 {
+    let .Some(s) = Sound.of(i) else { return 0 }
+    let made = s.play()
+    if made.len() <= out.len() { for k in 0..made.len() { out[k] = made[k] } }
+    made.len().to_u32()
+}

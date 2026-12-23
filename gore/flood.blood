@@ -1,0 +1,303 @@
+/// Blood in front of the screen: a FLIP fluid, seen from the side. Particles carry the blood and a
+/// grid keeps it from being squeezed, so it pours, splashes and sloshes. Lengths are grid cells,
+/// `y` points down, and the outermost cells are walls.
+///
+/// After Matthias Müller's "Ten Minute Physics", number 18.
+namespace bloodsweeper.gore
+
+const AIR: u8 = 0
+const WET: u8 = 1
+const WALL: u8 = 2
+
+/// Particle radius. Four or so fit in a cell.
+const BEAD: f32 = 0.27
+const GRAVITY: f32 = 62.0
+/// The fastest a particle may go: about a cell a step.
+const TOP_SPEED: f32 = 62.0
+/// How much splash survives: 0 is syrup, 1 is water. Blood is thicker than water.
+const SPLASH: f32 = 0.78
+const SQUEEZES: u64 = 28
+
+pub struct Flood {
+    pub gw: u64
+    pub gh: u64
+    /// Particles alive, at the front of each list.
+    pub n: u64
+    pub x: Vec<f32>
+    pub y: Vec<f32>
+    pub u: Vec<f32>
+    pub v: Vec<f32>
+    /// Flow through the left (`gu`) and top (`gv`) face of each cell, before that, and its weight.
+    gu: Vec<f32>
+    gv: Vec<f32>
+    pu: Vec<f32>
+    pv: Vec<f32>
+    wu: Vec<f32>
+    wv: Vec<f32>
+    kind: Vec<u8>
+    pub crowd: Vec<f32>
+    first: Vec<u32>
+    ids: Vec<u32>
+}
+
+pub fn Flood.new(gw: u64, gh: u64, most: u64) -> Flood {
+    let cells = gw * gh
+    Flood {
+        gw, gh, n: 0
+        x: Vec.filled(most, 0.0f32), y: Vec.filled(most, 0.0f32)
+        u: Vec.filled(most, 0.0f32), v: Vec.filled(most, 0.0f32)
+        gu: Vec.filled(cells, 0.0f32), gv: Vec.filled(cells, 0.0f32)
+        pu: Vec.filled(cells, 0.0f32), pv: Vec.filled(cells, 0.0f32)
+        wu: Vec.filled(cells, 0.0f32), wv: Vec.filled(cells, 0.0f32)
+        kind: Vec.filled(cells, AIR), crowd: Vec.filled(cells, 0.0f32)
+        first: Vec.filled(cells + 1, 0u32), ids: Vec.filled(most, 0u32)
+    }
+}
+
+/// How many particles fill `part` of the tank.
+pub fn Flood.volume(f: Flood, part: f32) -> u64 {
+    std.num.min((part * ((f.gw - 2) * (f.gh - 2)).to_f32() * 3.6).to_u64(), f.x.len())
+}
+
+/// Adds a particle, if there is room.
+pub fn Flood.spill(mut f: Flood, x: f32, y: f32, u: f32, v: f32) {
+    if f.n >= f.x.len() { return }
+    let i = f.n
+    f.x[i] = x
+    f.y[i] = y
+    f.u[i] = u
+    f.v[i] = v
+    f.n += 1
+    f.hold(i)
+}
+
+/// Takes `count` particles away, low ones first, as if through a hole in the floor.
+@overflow(wrap)
+pub fn Flood.drain(mut f: Flood, count: u64, mut dice: Dice) {
+    for _ in 0..std.num.min(count, f.n) {
+        let i = f.any(mut dice)
+        for _ in 0..5u64 { let j = f.any(mut dice); if f.y[j] > f.y[i] { i = j } }
+        let last = f.n - 1
+        f.x[i] = f.x[last]
+        f.y[i] = f.y[last]
+        f.u[i] = f.u[last]
+        f.v[i] = f.v[last]
+        f.n = last
+    }
+}
+
+priv fn Flood.any(f: Flood, mut dice: Dice) -> u64 { std.num.min((dice.roll() * f.n.to_f32()).to_u64(), f.n - 1) }
+
+/// Drags the blood within `r` cells of `(x, y)` along at `(u, v)`.
+pub fn Flood.stir(mut f: Flood, x: f32, y: f32, u: f32, v: f32, r: f32) {
+    for i in 0..f.n {
+        let dx = f.x[i] - x
+        let dy = f.y[i] - y
+        let d = (dx * dx + dy * dy) / (r * r)
+        if d >= 1.0 { continue }
+        f.u[i] = mix(f.u[i], u, (1.0 - d) * 0.6)
+        f.v[i] = mix(f.v[i], v, (1.0 - d) * 0.6)
+    }
+}
+
+/// One step of `dt` seconds. `(ax, ay)` is how hard the whole tank is being shaken.
+pub fn Flood.step(mut f: Flood, dt: f32, ax: f32, ay: f32) {
+    f.fall(dt, ax, ay)
+    f.part()
+    f.gather()
+    f.squeeze()
+    f.scatter()
+}
+
+/// Keeps particle `i` in the tank.
+@inline(always)
+priv fn Flood.hold(mut f: Flood, i: u64) {
+    let right = f.gw.to_f32() - 1.0 - BEAD
+    let floor = f.gh.to_f32() - 1.0 - BEAD
+    let wall = 1.0f32 + BEAD
+    if !(f.x[i] >= wall) { f.x[i] = wall; f.u[i] = 0.0 }
+    if f.x[i] > right { f.x[i] = right; f.u[i] = 0.0 }
+    if !(f.y[i] >= wall) { f.y[i] = wall; f.v[i] = 0.0 }
+    if f.y[i] > floor { f.y[i] = floor; f.v[i] = 0.0 }
+}
+
+@overflow(wrap)
+priv fn Flood.fall(mut f: Flood, dt: f32, ax: f32, ay: f32) {
+    for i in 0..f.n {
+        f.u[i] = std.f32.clamp(f.u[i] + ax * dt, -TOP_SPEED, TOP_SPEED)
+        f.v[i] = std.f32.clamp(f.v[i] + (GRAVITY + ay) * dt, -TOP_SPEED, TOP_SPEED)
+        f.x[i] += f.u[i] * dt
+        f.y[i] += f.v[i] * dt
+        f.hold(i)
+    }
+}
+
+/// The cell particle `i` is in.
+@inline(always) @overflow(wrap)
+priv fn Flood.home(f: Flood, i: u64) -> u64 { f.y[i].to_u64() * f.gw + f.x[i].to_u64() }
+
+/// Pushes overlapping particles apart, finding neighbours through the grid.
+@overflow(wrap)
+priv fn Flood.part(mut f: Flood) {
+    let cells = f.gw * f.gh
+    for c in 0..cells + 1 { f.first[c] = 0 }
+    for i in 0..f.n { let c = f.home(i); f.first[c] += 1 }
+    let sum: u32 = 0
+    for c in 0..cells + 1 { sum += f.first[c]; f.first[c] = sum }
+    for i in 0..f.n {
+        let c = f.home(i)
+        f.first[c] -= 1
+        f.ids[f.first[c].to_u64()] = i.to_u32()
+    }
+    let near = 2.0f32 * BEAD
+    for i in 0..f.n {
+        // An earlier pair may have pushed it through a wall.
+        f.hold(i)
+        let cx = f.x[i].to_u64()
+        let cy = f.y[i].to_u64()
+        for ny in cy - 1..cy + 2 {
+            let row = ny * f.gw
+            for k in f.first[row + cx - 1].to_u64()..f.first[row + cx + 2].to_u64() {
+                let j = f.ids[k].to_u64()
+                if j == i { continue }
+                let dx = f.x[j] - f.x[i]
+                let dy = f.y[j] - f.y[i]
+                let d2 = dx * dx + dy * dy
+                if d2 >= near * near || d2 < 0.000001 { continue }
+                let d = std.f32.sqrt(d2)
+                let push = 0.5 * (near - d) / d
+                f.x[i] -= dx * push
+                f.y[i] -= dy * push
+                f.x[j] += dx * push
+                f.y[j] += dy * push
+            }
+        }
+    }
+    for i in 0..f.n { f.hold(i) }
+}
+
+/// Averages the particles onto the grid.
+@overflow(wrap)
+priv fn Flood.gather(mut f: Flood) {
+    let w = f.gw
+    let h = f.gh
+    for c in 0..w * h {
+        f.gu[c] = 0.0
+        f.gv[c] = 0.0
+        f.wu[c] = 0.0
+        f.wv[c] = 0.0
+        f.crowd[c] = 0.0
+        let x = c % w
+        let y = c / w
+        f.kind[c] = if x == 0 || x == w - 1 || y == 0 || y == h - 1 { WALL } else { AIR }
+    }
+    for i in 0..f.n {
+        let home = f.home(i)
+        f.kind[home] = WET
+        let x = f.x[i]
+        let y = f.y[i]
+        share(w, x, y - 0.5, f.u[i], mut f.gu, mut f.wu)
+        share(w, x - 0.5, y, f.v[i], mut f.gv, mut f.wv)
+        crowd_in(w, x - 0.5, y - 0.5, mut f.crowd)
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let c = y * w + x
+            if f.wu[c] > 0.0 { f.gu[c] = f.gu[c] / f.wu[c] }
+            if f.wv[c] > 0.0 { f.gv[c] = f.gv[c] / f.wv[c] }
+            let wall = f.kind[c] == WALL
+            if wall || (x > 0 && f.kind[c - 1] == WALL) { f.gu[c] = 0.0 }
+            if wall || (y > 0 && f.kind[c - w] == WALL) { f.gv[c] = 0.0 }
+            f.pu[c] = f.gu[c]
+            f.pv[c] = f.gv[c]
+        }
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn share(w: u64, x: f32, y: f32, value: f32, mut sum: [f32], mut weight: [f32]) {
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let tx = x - ix.to_f32()
+    let ty = y - iy.to_f32()
+    let c = iy * w + ix
+    let a = (1.0 - tx) * (1.0 - ty)
+    let b = tx * (1.0 - ty)
+    let d = (1.0 - tx) * ty
+    let e = tx * ty
+    sum[c] += a * value
+    sum[c + 1] += b * value
+    sum[c + w] += d * value
+    sum[c + w + 1] += e * value
+    weight[c] += a
+    weight[c + 1] += b
+    weight[c + w] += d
+    weight[c + w + 1] += e
+}
+
+@inline(always) @overflow(wrap)
+priv fn crowd_in(w: u64, x: f32, y: f32, mut sum: [f32]) {
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let tx = x - ix.to_f32()
+    let ty = y - iy.to_f32()
+    let c = iy * w + ix
+    sum[c] += (1.0 - tx) * (1.0 - ty)
+    sum[c + 1] += tx * (1.0 - ty)
+    sum[c + w] += (1.0 - tx) * ty
+    sum[c + w + 1] += tx * ty
+}
+
+/// Makes the flow neither pile up nor thin out, wherever there is blood.
+@overflow(wrap)
+priv fn Flood.squeeze(mut f: Flood) {
+    let w = f.gw
+    let h = f.gh
+    // Particles that fit a full cell. Beyond that the cell pushes outwards.
+    let rest: f32 = 4.3
+    for _ in 0..SQUEEZES {
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let c = y * w + x
+                if f.kind[c] != WET { continue }
+                let l: f32 = if f.kind[c - 1] == WALL { 0.0 } else { 1.0 }
+                let r: f32 = if f.kind[c + 1] == WALL { 0.0 } else { 1.0 }
+                let t: f32 = if f.kind[c - w] == WALL { 0.0 } else { 1.0 }
+                let b: f32 = if f.kind[c + w] == WALL { 0.0 } else { 1.0 }
+                let open = l + r + t + b
+                if open == 0.0 { continue }
+                let out = f.gu[c + 1] - f.gu[c] + f.gv[c + w] - f.gv[c]
+                let extra = std.f32.max(f.crowd[c] - rest, 0.0)
+                let p = -1.9 * (out - extra) / open
+                f.gu[c] -= l * p
+                f.gu[c + 1] += r * p
+                f.gv[c] -= t * p
+                f.gv[c + w] += b * p
+            }
+        }
+    }
+}
+
+/// Gives each particle the grid's change of speed, and a little of its speed.
+@overflow(wrap)
+priv fn Flood.scatter(mut f: Flood) {
+    let w = f.gw
+    for i in 0..f.n {
+        let x = f.x[i]
+        let y = f.y[i]
+        let u = read(w, x, y - 0.5, f.gu)
+        let v = read(w, x - 0.5, y, f.gv)
+        f.u[i] = mix(u, f.u[i] + u - read(w, x, y - 0.5, f.pu), SPLASH)
+        f.v[i] = mix(v, f.v[i] + v - read(w, x - 0.5, y, f.pv), SPLASH)
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn read(w: u64, x: f32, y: f32, g: [f32]) -> f32 {
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let tx = x - ix.to_f32()
+    let ty = y - iy.to_f32()
+    let c = iy * w + ix
+    mix(mix(g[c], g[c + 1], tx), mix(g[c + w], g[c + w + 1], tx), ty)
+}

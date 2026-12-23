@@ -94,6 +94,37 @@ pub fn bs_save(handle: u64, mut out: [u8]) -> u32 {
     text.len().to_u32()
 }
 
+/// What the show around the game may know, which is what the player can see: status (0 not begun,
+/// 1 playing, 2 lost, 3 won), game number, how much dry ground is open, where the blood comes from,
+/// the page's column (left, top, right, bottom), drops, cells, and whether the loss was a needless assist.
+@export("bs_mood")
+pub fn bs_mood(handle: u64, mut out: [f32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if out.len() < 12 { return }
+    let a = s.model
+    let l = a.layout()
+    let setup = a.saved.setup
+    let open: u64 = 0
+    for cell in 0..setup.cells() { if a.tile(cell) is .Number(_) { open += 1 } }
+    let (wide, tall) = a.page()
+    let middle = std.f32.max(wide, a.vw) / 2.0
+    let half = std.f32.max(l.width(), 326.0) / 2.0 + 10.0
+    let (x, y) = l.spot(source(a) ?? 0)
+    out[0] = match a.status() { .Playing => if a.game is .Some(_) { 1.0 } else { 0.0 }, .Lost(_) => 2.0, .Won => 3.0 }
+    out[1] = a.game_no.to_f32()
+    out[2] = open.to_f32() / (setup.cells() - setup.drops).to_f32()
+    out[3] = middle - l.width() / 2.0 + (x.to_f32() + 0.5) * l.cell
+    out[4] = BOARD_TOP + (y.to_f32() + 0.5) * l.cell
+    out[5] = middle - half
+    out[6] = 0.0
+    out[7] = middle + half
+    out[8] = tall
+    out[9] = setup.drops.to_f32()
+    out[10] = setup.cells().to_f32()
+    out[11] = if a.note == bloodsweeper.play.Note.TooEarly { 1.0 } else { 0.0 }
+}
+
 @export("bs_load")
 pub fn bs_load(handle: u64, data: [u8]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
