@@ -244,3 +244,33 @@ test "what is saved comes back, and junk is refused" {
         true
     }
 }
+
+test "a size chosen on one board does not push another off a phone" {
+    let r = Rig.open(390.0, 664.0)
+    r.send(.Zoom(true))
+    let small = r.app.layout()
+    for level in [bloodsweeper.Level.Intermediate, bloodsweeper.Level.Expert] {
+        r.send(.Level(level))
+        assert r.app.layout().width() <= 390.0
+    }
+    // Asking for bigger cells on this board still works, even past the edge.
+    let fitted = r.app.layout().cell
+    r.send(.Zoom(true))
+    assert r.app.layout().cell == fitted + 2.0
+    assert r.app.layout().width() > 390.0
+    // The next visit fits again.
+    let text = r.app.saved.encode()
+    let next = Rig.open(390.0, 664.0)
+    next.app.load(text)
+    assert next.app.layout().width() <= 390.0
+    assert small.width() <= 390.0
+}
+
+test "a save from the first format keeps its statistics but not its cell size" {
+    let tail = " 16 16 40 0 42 0 0 0 1 9 9 10 3 2 1 0 2 1 2 12 15 "
+    let .Some(old) = Saved.decode(raw("1$tail")) else { assert false; return }
+    let .Some(new) = Saved.decode(raw("2$tail")) else { assert false; return }
+    assert old.cell == 0 && new.cell == 42
+    assert old.setup == new.setup && old.records == new.records
+    assert old.records.len() == 1 && old.records[0].won == 2
+}

@@ -29,7 +29,7 @@ pub struct Saved {
 }
 
 pub const KEEP_TIMES: u64 = 5
-priv const FORMAT: u64 = 1
+priv const FORMAT: u64 = 2
 
 pub fn Saved.record(s: Saved, setup: bloodsweeper.Setup) -> Record {
     for r in s.records { if r.setup == setup { return r.clone() } }
@@ -124,7 +124,8 @@ pub fn Saved.decode(text: [u8]) -> Option<Saved> {
         word = .Some(x * 10 + (b - 48).to_u64())
     }
     let n = Numbers { all: move all }
-    if n.next() != Option.Some(FORMAT) { return .None }
+    let .Some(format) = n.next() else { return .None }
+    if format != 1 && format != FORMAT { return .None }
     let .Some(setup) = n.setup() else { return .None }
     let .Some(custom) = n.next() else { return .None }
     let .Some(cell) = n.next() else { return .None }
@@ -134,7 +135,8 @@ pub fn Saved.decode(text: [u8]) -> Option<Saved> {
     let out = Saved {
         setup
         custom: custom == 1
-        cell
+        // Format 1 used one cell size for every board, however wide, so it starts over.
+        cell: if format == 1 { 0 } else { cell }
         pending: if playable(pending) { .Some(pending) } else { .None }
         records: []
     }

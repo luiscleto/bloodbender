@@ -55,6 +55,8 @@ pub enum Msg {
 pub struct App {
     /// Set by the host before every event.
     pub now: u64 = 0
+    /// The player sized this very board, so it may be wider than the screen.
+    pub zoomed: bool = false
     pub vw: f32 = 960.0
     pub vh: f32 = 800.0
     /// One screen pixel, in points.
@@ -195,6 +197,7 @@ priv fn App.choose(mut a: App, setup: bloodsweeper.Setup, custom: bool) {
     a.saved.custom = custom
     a.rev += 1
     a.turned = .None
+    a.zoomed = false
     a.cursor = .None
     a.hover = .None
 }
@@ -280,10 +283,11 @@ pub fn on(mut a: App, move msg: Msg) -> Vec<Later> {
         .Level(l) => a.choose(l.setup(), false)
         .Show(p) => a.panel = if a.panel == p { .Board } else { p }
         .ToggleMode => a.bandage_mode = !a.bandage_mode
-        .Rotate => a.turned = .Some(!a.layout().turned)
+        .Rotate => { a.turned = .Some(!a.layout().turned); a.zoomed = false }
         .Zoom(bigger) => {
             let c = a.layout().cell.to_u64()
             a.saved.cell = std.num.clamp(if bigger { c + 2 } else { c - 2 }, CELL_MIN, CELL_MAX)
+            a.zoomed = true
             a.rev += 1
         }
         .Reset => { a.saved.put(Record { setup: a.saved.setup }); a.rev += 1 }
@@ -339,7 +343,10 @@ pub fn App.layout(a: App) -> Layout {
     let by_w = (a.vw - 2.0 * SIDE) / cols.to_f32()
     let by_h = std.f32.max((a.vh - CHROME) / rows.to_f32(), 24.0)
     let auto = std.f32.clamp(std.f32.floor(std.f32.min(by_w, by_h)), CELL_MIN.to_f32(), 40.0)
-    let cell = if a.saved.cell == 0 { auto } else { a.saved.cell.to_f32() }
+    // A size chosen on another board, or on another visit, still has to fit this one's width.
+    let widest = std.f32.max(std.f32.floor(by_w), CELL_MIN.to_f32())
+    let chosen = a.saved.cell.to_f32()
+    let cell = if a.saved.cell == 0 { auto } else if a.zoomed { chosen } else { std.f32.min(chosen, widest) }
     Layout { setup: s, turned, cols, rows, cell }
 }
 
