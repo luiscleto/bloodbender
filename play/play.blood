@@ -36,7 +36,7 @@ pub enum Msg {
     Cancel
     Long(u64)
     Key(u32)
-    Tick
+    Tick(u64)
     Assist
     Think(u64)
     New
@@ -88,6 +88,9 @@ pub struct App {
     /// `.None` turns wide boards on portrait screens.
     pub turned: Option<bool> = .None
     pub ticking: bool = false
+    /// The number of the pending tick, and whether it is the clock's. Older ones no longer count.
+    pub tick: u64 = 0
+    pub slow: bool = false
     pub custom: [str; 3] = ["30", "20", "120"]
 }
 
@@ -129,16 +132,15 @@ priv fn App.lost(a: App) -> bool { a.status() is .Lost(_) }
 // ----
 
 /// Keeps one tick pending: every frame while the blood runs, every second while the clock does.
+/// Blood doesn't wait for the clock.
 priv fn App.schedule(mut a: App, mut later: Vec<Later>) {
-    if a.ticking { return }
-    if a.lost() && !a.reduced && a.now < a.ended + FLOOD_MS * MS {
-        later.push(Later { ns: 16 * MS, msg: .Tick })
-        a.ticking = true
-    } else if a.playing() && a.clock() < 999 {
-        let into = (a.now - a.started) % (1000 * MS)
-        later.push(Later { ns: 1000 * MS - into, msg: .Tick })
-        a.ticking = true
-    }
+    let flood = a.lost() && !a.reduced && a.now < a.ended + FLOOD_MS * MS
+    if a.ticking && !(flood && a.slow) { return }
+    let ns = if flood { 16 * MS } else if a.playing() && a.clock() < 999 { 1000 * MS - (a.now - a.started) % (1000 * MS) } else { return }
+    a.tick += 1
+    a.slow = !flood
+    a.ticking = true
+    later.push(Later { ns, msg: .Tick(a.tick) })
 }
 
 // Playing
@@ -268,7 +270,7 @@ pub fn on(mut a: App, move msg: Msg) -> Vec<Later> {
             0x63 => if a.cursor is .Some(c) { a.act(.Chord(c)) }
             _ => {}
         }
-        .Tick => a.ticking = false
+        .Tick(n) => if n == a.tick { a.ticking = false }
         .Assist => if a.playing() && a.note != Note.Thinking {
             a.note = .Thinking
             later.push(Later { ns: THINK_MS * MS, msg: .Think(a.game_no) })

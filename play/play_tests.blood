@@ -128,6 +128,22 @@ test "a double click on a finished number opens the rest around it" {
     assert opened >= 10
 }
 
+test "blood does not wait for the clock, and the clock survives it" {
+    let r = Rig.open(960.0, 800.0)
+    r.press(40, .Left, 1)
+    r.wait(1100)
+    r.press(r.hidden(true), .Left, 1)
+    let soon = r.app.now + 16 * MS
+    assert r.due.any(|d| d.at <= soon)
+    // The clock's old tick comes in the middle of the flood, and must not start a second round.
+    r.wait(1200)
+    assert r.due.len() == 1
+    r.send(.New)
+    r.press(40, .Left, 1)
+    r.wait(2100)
+    assert r.app.clock() == 3 && r.due.len() == 1
+}
+
 test "a burst drop floods the board, then the page rests" {
     let r = Rig.open(960.0, 800.0)
     r.press(40, .Left, 1)
