@@ -36,6 +36,18 @@ diff -u a/render.js b/render.js
  }
  
  export const load = async path => {
+@@ -1241,9 +1241,9 @@
+     if (scaleY !== 1) {
+       ink.translate(0, cy)
+       ink.scale(1, scaleY)
+-      ink.fillText(text, tx, 0)
++      ink.fillText(text, tx, 0, w)
+     } else {
+-      ink.fillText(text, tx, cy)
++      ink.fillText(text, tx, cy, w)
+     }
+   } finally {
+     ink.restore()
 diff -u a/window.js b/window.js
 --- a/window.js
 +++ b/window.js

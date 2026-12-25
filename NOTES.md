@@ -34,15 +34,16 @@
   working adapter was available to test it.
 - A screen reader hears the cell under the keyboard cursor, not the whole board.
 
-## Blood 0.0.19, what to know
+## Blood 0.0.23, what to know
 
-- On Linux, dev builds and tests need `BLOOD_CPU=generic`
-  ([#59](https://github.com/anomalyco/blood/issues/59)). The same setting crashes LLVM when building
-  for WebAssembly, so `build.sh` unsets it.
+- The `ui` package is locked to the compiler's version. After installing a new one, run `blood pkg update`,
+  then `./build.sh`, and see whether `tools/host.patch` still applies.
 - Native tests that reach the `ui` package don't build here: its Linux C code uses inline assembly, which
   Blood forbids in external packages. This is why `play/` doesn't depend on `ui`.
-- The web host draws rectangles and text. Triangles and canvas strokes are accepted and never appear, so
-  drops and bandages are rows of rectangles, one screen pixel high.
+- The web host draws rectangles, text and, as of 0.0.23, strokes. Triangles are accepted and never
+  appear. Drops and bandages are rows of rectangles, one screen pixel high.
+- Text wider than its box is cut off. `tools/host.patch` squeezes it instead, because our fonts are wider
+  than the ones Blood measures with.
 - `ui.web.Surface` drops the mouse button, so every press looks like the left one. `boot.js` sends the
   button separately, just before the press.
 - `blood lint` caught a test that could pass without asserting anything.
